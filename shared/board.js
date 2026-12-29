@@ -3,8 +3,10 @@
 // are, the body, then buttons two to a row. It returns the buttons' rectangles so the page can tell which was hit.
 import { UI } from './parts.js';
 
-export const BOARD_W = 1024;
-export const BOARD_H = 1400;
+export const BOARD_W = 1024;        // the layout's own units; the canvas is BOARD_PX times as many pixels each way,
+export const BOARD_H = 1456;        // so the text is still sharp when the board is held close
+export const BOARD_PX = 2;
+export const BOARD_BAR = 56;        // the strip along the top that the board is moved by
 const PAD = 36;
 
 export function wrap(ctx, text, maxW) {
@@ -19,12 +21,35 @@ export function wrap(ctx, text, maxW) {
   return lines;
 }
 
-export function drawBoard(ctx, v, chartCanvas, note) {
+export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   const hits = [];
-  const W = BOARD_W, H = BOARD_H;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(16,23,42,0.97)';
-  ctx.fillRect(0, 0, W, H);
+  const W = BOARD_W, H = BOARD_H - BOARD_BAR;
+  ctx.setTransform(BOARD_PX, 0, 0, BOARD_PX, 0, 0);
+  ctx.clearRect(0, 0, W, BOARD_H);
+  ctx.fillStyle = UI.panel;
+  ctx.fillRect(0, 0, W, BOARD_H);
+  // the bar the board is moved by: hold it with the grip or the trigger and put the board where you like
+  ctx.fillStyle = xr.dragging ? UI.btnHot : UI.btn;
+  ctx.fillRect(0, 0, W, BOARD_BAR);
+  ctx.fillStyle = UI.dim;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) ctx.fillRect(PAD + i * 14, 20 + j * 12, 6, 6);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '500 22px Figtree, system-ui, sans-serif';
+  ctx.fillText(xr.wrist ? 'On your wrist' : 'Hold here to move the board', PAD + 56, BOARD_BAR / 2 + 1);
+  const bar = (id, label, x, w) => {
+    ctx.fillStyle = UI.head;
+    ctx.fillRect(x, 8, w, BOARD_BAR - 16);
+    ctx.strokeStyle = UI.rule; ctx.lineWidth = 2; ctx.strokeRect(x + 1, 9, w - 2, BOARD_BAR - 18);
+    ctx.fillStyle = UI.ink;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x + w / 2, BOARD_BAR / 2 + 1);
+    ctx.textAlign = 'left';
+    hits.push({ id, x, y: 0, w, h: BOARD_BAR });
+  };
+  bar('board:wrist', xr.wrist ? 'Put in the room' : 'Put on my wrist', W - PAD - 200, 200);
+  if (!xr.wrist) bar('board:here', 'Bring here', W - PAD - 200 - 12 - 150, 150);
+  ctx.translate(0, BOARD_BAR);
   ctx.fillStyle = UI.head;
   ctx.fillRect(0, 0, W, 96);
   ctx.textBaseline = 'middle';
@@ -59,7 +84,7 @@ export function drawBoard(ctx, v, chartCanvas, note) {
     ctx.font = `${opts.weight || '500'} ${opts.size || 30}px Figtree, system-ui, sans-serif`;
     const lines = wrap(ctx, label, w - 32).slice(0, 2);
     lines.forEach((l, i) => ctx.fillText(l, x + 16, y + h / 2 + (i - (lines.length - 1) / 2) * (opts.size || 30) * 1.15));
-    if (!opts.off) hits.push({ id, x, y, w, h });
+    if (!opts.off) hits.push({ id, x, y: y + BOARD_BAR, w, h });
   };
 
   if (v.place) {
@@ -79,7 +104,7 @@ export function drawBoard(ctx, v, chartCanvas, note) {
   if (v.watch && !long) { text('Watch out: ' + v.watch, 26, UI.warn); y += 8; }
 
   if (v.kind === 'tap') {
-    text(v.done ? 'Done' : v.prompt + ' (point and pinch or pull the trigger)', 30, v.done ? UI.open : UI.gold, '600');
+    text(v.done ? 'Done' : v.prompt + ' (point and pull the trigger)', 30, v.done ? UI.open : UI.gold, '600');
   }
   if (v.canMode && room() > 80) {
     button('mode:guided', 'Guided', PAD, (W - 2 * PAD - 12) / 2, 60, { on: !v.practice, size: 26 });

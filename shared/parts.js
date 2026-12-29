@@ -42,7 +42,7 @@ export const MATS = {
   carbon: { color: '#16181a', rough: 0.8 },
   plastic: { color: '#dfe7ea', rough: 0.4, opacity: 0.75, glassy: true },
   quartz: { color: '#e8f4fa', rough: 0.05, opacity: 0.45, glassy: true },
-  glass: { color: '#cfe6f2', rough: 0.05, opacity: 0.28, glassy: true },
+  glass: { color: '#cfe6f2', rough: 0.05, opacity: 0.34, glassy: true },
   leadGlass: { color: '#b7cbb2', rough: 0.08, opacity: 0.3, glassy: true },
   ghost: { color: '#dfe7ea', rough: 0.3, opacity: 0.16, glassy: true },
   vapour: { color: '#ffffff', rough: 1, opacity: 0.32 },
@@ -132,6 +132,46 @@ export function room(p, { benchX = BENCH_X, deskX = DESK_X, deskZ = 0.25 } = {})
   p.box('skirting', [9, 0.1, 0.02], { at: [0, 0.05, -1.665], mat: 'skirting' });
   p.box('skirtingLeft', [0.02, 0.1, 7], { at: [-3.015, 0.05, 0.6], mat: 'skirting' });
   for (let i = 0; i < 5; i++) p.box('floorSeam' + i, [9, 0.001, 0.006], { at: [0, 0.0006, -1.2 + i * 1.2], mat: 'skirting' });
+
+  // ---- the room's finish: what makes it a lab and not a box. Wall panels with their joints, a coved floor edge,
+  // a walkway line, a door, a vent, and the things every lab has on the wall.
+  for (let i = 0; i < 7; i++) p.box('roomWallJoint' + i, [0.008, 2.9, 0.003], { at: [-2.4 + i * 1.2, 1.55, -1.6735], mat: 'panelGrey' });
+  for (let i = 0; i < 5; i++) p.box('roomWallJointLeft' + i, [0.003, 2.9, 0.008], { at: [-3.0235, 1.55, -0.6 + i * 1.2], mat: 'panelGrey' });
+  p.box('roomWallCap', [9, 0.012, 0.004], { at: [0, 2.2, -1.673], mat: 'panelGrey' });
+  p.box('roomWallCapLeft', [0.004, 0.012, 7], { at: [-3.023, 2.2, 0.6], mat: 'panelGrey' });
+  p.cyl('roomCove', 0.045, 9, { at: [0, 0, -1.675], rot: [0, 0, 90], mat: 'skirting' });
+  p.cyl('roomCoveLeft', 0.045, 7, { at: [-3.025, 0, 0.6], rot: [90, 0, 0], mat: 'skirting' });
+  p.box('roomWalkLine', [7.2, 0.001, 0.05], { at: [0.7, 0.0012, 1.5], mat: 'yellow' });
+  p.box('roomWalkLineLeft', [0.05, 0.001, 2.45], { at: [-2.9, 0.0012, 2.7], mat: 'yellow' });
+  // the door, in the left wall beyond the walkway
+  p.group('roomDoor', { at: [-3.02, 0, 2.9], rot: [0, 90, 0] });
+  p.box('roomDoorFrame', [1.06, 2.12, 0.03], { in: 'roomDoor', at: [0, 1.06, 0], mat: 'darkSteel' });
+  p.box('roomDoorLeaf', [0.94, 2.04, 0.04], { in: 'roomDoor', at: [0, 1.03, 0.004], mat: 'panel' });
+  p.box('roomDoorKick', [0.94, 0.22, 0.004], { in: 'roomDoor', at: [0, 0.12, 0.027], mat: 'steel' });
+  p.box('roomDoorGlass', [0.18, 0.6, 0.006], { in: 'roomDoor', at: [0.27, 1.5, 0.024], mat: 'navy' });
+  p.rbox('roomDoorPlate', [0.05, 0.2, 0.008], 0.003, { in: 'roomDoor', at: [-0.38, 1.02, 0.027], mat: 'steel' });
+  p.cyl('roomDoorHandleStem', 0.009, 0.05, { in: 'roomDoor', at: [-0.38, 1.04, 0.05], rot: [90, 0, 0], mat: 'chrome' });
+  p.cyl('roomDoorHandle', 0.009, 0.13, { in: 'roomDoor', at: [-0.325, 1.04, 0.072], rot: [0, 0, 90], mat: 'chrome' });
+  p.label('roomDoorSign', 'LAB COATS AND EYE PROTECTION BEYOND THIS POINT', [0.5, 0.07], { in: 'roomDoor', at: [-0.1, 1.72, 0.027], ink: '#ffffff', bg: '#1f6fb5' });
+  p.box('roomDoorCloser', [0.3, 0.05, 0.05], { in: 'roomDoor', at: [0.25, 2.02, 0.05], mat: 'steel' });
+  // a low extract grille and, by the door, what you reach for in a hurry
+  p.group('roomVent', { at: [-3.02, 0.32, 0.9], rot: [0, 90, 0] });
+  p.box('roomVentFrame', [0.62, 0.34, 0.012], { in: 'roomVent', mat: 'panel' });
+  for (let i = 0; i < 9; i++) p.box('roomVentSlat' + i, [0.56, 0.012, 0.016], { in: 'roomVent', at: [0, -0.13 + i * 0.0325, 0.006], rot: [28, 0, 0], mat: 'panelGrey' });
+  p.group('roomWallKit', { at: [-3.02, 0, 1.9], rot: [0, 90, 0] });
+  p.rbox('roomFirstAid', [0.3, 0.24, 0.1], 0.01, { in: 'roomWallKit', at: [0, 1.5, 0.05], mat: 'green' });
+  p.label('roomFirstAidLabel', '+  FIRST AID', [0.24, 0.07], { in: 'roomWallKit', at: [0, 1.5, 0.101], ink: '#ffffff' });
+  p.cyl('roomExtinguisher', 0.065, 0.42, { in: 'roomWallKit', at: [0.5, 0.75, 0.08], mat: 'red' });
+  p.sph('roomExtinguisherTop', 0.065, { in: 'roomWallKit', at: [0.5, 0.96, 0.08], scale: [1, 0.6, 1], mat: 'red' });
+  p.cyl('roomExtinguisherNeck', 0.02, 0.06, { in: 'roomWallKit', at: [0.5, 1.02, 0.08], mat: 'steel' });
+  p.box('roomExtinguisherLever', [0.03, 0.02, 0.12], { in: 'roomWallKit', at: [0.5, 1.06, 0.1], mat: 'black' });
+  p.cyl('roomExtinguisherHose', 0.012, 0.3, { in: 'roomWallKit', at: [0.575, 0.86, 0.08], mat: 'rubber' });
+  p.label('roomExtinguisherLabel', 'CO₂', [0.09, 0.07], { in: 'roomWallKit', at: [0.5, 0.78, 0.1455], ink: '#ffffff' });
+  p.box('roomExtinguisherBracket', [0.16, 0.05, 0.02], { in: 'roomWallKit', at: [0.5, 0.86, 0.01], mat: 'darkSteel' });
+  p.label('roomExtinguisherSign', 'FIRE EXTINGUISHER', [0.26, 0.08], { in: 'roomWallKit', at: [0.5, 1.4, 0.004], ink: '#ffffff', bg: '#b02a2a' });
+  p.rbox('roomEyewash', [0.2, 0.3, 0.09], 0.01, { in: 'roomWallKit', at: [-0.45, 1.35, 0.045], mat: 'white' });
+  p.label('roomEyewashLabel', 'EYE WASH', [0.17, 0.05], { in: 'roomWallKit', at: [-0.45, 1.44, 0.0905], ink: '#ffffff', bg: '#2a8f4f' });
+  for (const [i, dx] of [[0, -0.045], [1, 0.045]]) p.cyl('roomEyewashBottle' + i, 0.03, 0.15, { in: 'roomWallKit', at: [-0.45 + dx, 1.29, 0.1], mat: 'plastic' });
 
   // ---- the prep bench
   p.group('bench', { at: [benchX, 0, 0.1], pick: 'bench' });

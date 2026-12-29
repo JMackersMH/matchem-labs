@@ -63,7 +63,41 @@ export function buildModel() {
     p.torus(id + 'KeyClip', 0.0125, 0.002, { in: id, at: [0, 0.03, -0.058], rot: [90, 0, 0], mat: 'steel' });
     p.torus(id + 'Collar', 0.0125, 0.002, { in: id, at: [0, 0.03, 0.05], rot: [90, 0, 0], mat: 'leadGlass' });
     p.cyl(id + 'Nozzle', 0.006, 0.05, { in: id, at: [0, -0.005, 0], mat: 'glass' });
+    // the fittings that make it a tap and not a tube: the barbs a hose grips, the flanges of the barrel, the nut
+    // that holds the key in, the two short branches up into the manifold tubes, and its number
+    for (let k = 0; k < 3; k++) p.torus(id + 'Barb' + k, 0.0066, 0.0013, { in: id, at: [0, -0.012 - k * 0.008, 0], mat: 'glass' });
+    for (const [k, z] of [[0, -0.052], [1, 0.045]]) p.cyl(id + 'Flange' + k, 0.0145, 0.004, { in: id, at: [0, 0.03, z], rot: [90, 0, 0], mat: 'leadGlass' });
+    p.cyl(id + 'KeyNut', 0.011, 0.012, { in: id, at: [0, 0.03, -0.066], rot: [90, 0, 0], mat: 'white' });
+    p.cyl(id + 'KeyWasher', 0.0125, 0.002, { in: id, at: [0, 0.03, -0.059], rot: [90, 0, 0], mat: 'rubber' });
+    p.label(id + 'Tag', 'T' + (i + 1), [0.036, 0.02], { in: id, at: [0, 0.075, 0.056], ink: '#ffffff', bg: '#262b30' });
   });
+  // the manifold is held to the lattice by two three-finger clamps on boss heads, as it is on a real line
+  for (const [i, x] of [[0, -0.2], [1, 0.2]]) {
+    const c = 'manClamp' + i;
+    p.group(c, { at: [x, YT, ZV], pick: 'manifold' });
+    p.rbox(c + 'Boss', [0.034, 0.04, 0.034], 0.004, { in: c, at: [0, 0.02, -0.1], mat: 'darkSteel' });
+    p.cyl(c + 'BossScrew', 0.004, 0.03, { in: c, at: [0.028, 0.02, -0.1], rot: [0, 0, 90], mat: 'steel' });
+    p.rbox(c + 'BossWing', [0.006, 0.02, 0.012], 0.002, { in: c, at: [0.045, 0.02, -0.1], mat: 'steel' });
+    p.cyl(c + 'Rod', 0.005, 0.07, { in: c, at: [0, 0, -0.058], rot: [90, 0, 0], mat: 'steel' });
+    p.rbox(c + 'Yoke', [0.02, 0.05, 0.012], 0.003, { in: c, at: [0, 0, -0.022], mat: 'darkSteel' });
+    for (const [k, y] of [[0, 0.019], [1, -0.019]]) {
+      p.box(c + 'Jaw' + k, [0.012, 0.006, 0.04], { in: c, at: [0, y, 0], mat: 'darkSteel' });
+      p.box(c + 'JawPad' + k, [0.013, 0.003, 0.032], { in: c, at: [0, y - Math.sign(y) * 0.0045, 0.002], mat: 'rubber' });
+    }
+    p.cyl(c + 'Screw', 0.003, 0.04, { in: c, at: [0, 0.035, -0.022], mat: 'steel' });
+    p.rbox(c + 'ScrewWing', [0.018, 0.006, 0.006], 0.002, { in: c, at: [0, 0.056, -0.022], mat: 'steel' });
+  }
+  // boss heads where the lattice rods cross
+  for (const [i, x] of [[0, -0.5], [1, 0], [2, 0.5]]) for (const [j, y] of [[0, 0.35], [1, 0.75], [2, 1.05]]) {
+    p.rbox('latticeBoss' + i + j, [0.03, 0.03, 0.03], 0.004, { in: 'hoodBox', at: [x, S + y, -0.5], mat: 'darkSteel' });
+    p.cyl('latticeBossScrew' + i + j, 0.0035, 0.022, { in: 'hoodBox', at: [x, S + y, -0.478], rot: [90, 0, 0], mat: 'steel' });
+  }
+  for (const [i, x] of [[0, -0.5], [1, 0], [2, 0.5]]) p.cyl('latticeFoot' + i, 0.016, 0.012, { in: 'hoodBox', at: [x, S + 0.006, -0.5], mat: 'darkSteel' });
+  // the ground joints at the right-hand end, each with its clip
+  for (const [k, z] of [['V', ZV], ['G', ZG]]) {
+    p.cyl('manJoint' + k, 0.016, 0.03, { at: [0.462, YT, z], rot: [0, 0, 90], mat: 'frost', pick: 'manifold' });
+    p.torus('manJointClip' + k, 0.0175, 0.003, { at: [0.462, YT, z], rot: [0, 0, 90], mat: k === 'V' ? 'red' : 'blue', pick: 'manifold' });
+  }
   // hoses from the tap nozzles to the side arms: down from the nozzle, then forward over the end of the arm
   // hoses from the tap nozzles to the side arms: each hangs from its nozzle and rides on its flask's arm
   // what carelessness leaves in the line

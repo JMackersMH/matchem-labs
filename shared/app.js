@@ -9,7 +9,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { MATS, UI, checkParts } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
-import { drawBoard, BOARD_W, BOARD_H } from './board.js';
+import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -89,7 +90,7 @@ export function startLab(lab, opts = {}) {
   // directions from a point in front of the instrument and that picture becomes the environment. The room the reader
   // sees has no ceiling and only two walls (so they can look in); the rest, with its light panels and a window, is
   // built here on a layer only that photograph sees.
-  const ENV_LAYER = 1;
+  const ENV_LAYER = 3;       // not 1 or 2: in a headset those are the left and the right eye
   const shell = new THREE.Group();
   {
     const wallMat = new THREE.MeshStandardMaterial({ color: '#c9d1d6', roughness: 0.95 });
@@ -99,9 +100,21 @@ export function startLab(lab, opts = {}) {
     add(new THREE.PlaneGeometry(9, 7), new THREE.MeshStandardMaterial({ color: '#e6e9eb', roughness: 0.95 }), 0, 3, 0.6, Math.PI / 2);          // ceiling
     add(new THREE.PlaneGeometry(9, 3), wallMat, 0, 1.5, 4.1, 0, Math.PI);                                                                    // the wall behind the reader
     add(new THREE.PlaneGeometry(7, 3), wallMat, 4.5, 1.5, 0.6, 0, -Math.PI / 2);                                                             // the right-hand wall
-    for (const x of [-2.4, 0, 2.4]) for (const z of [-0.6, 1.6]) add(new THREE.PlaneGeometry(1.2, 0.3), lightMat, x, 2.99, z, Math.PI / 2);   // strip lights
+    // a tiled ceiling with light panels let into it, as a clean lab has
+    const gridMat = new THREE.MeshBasicMaterial({ color: '#b4bcc2' });
+    for (let x = -4.2; x < 4.5; x += 0.6) add(new THREE.PlaneGeometry(0.012, 7), gridMat, x, 2.995, 0.6, Math.PI / 2);
+    for (let z = -1.5; z < 4.1; z += 0.6) add(new THREE.PlaneGeometry(9, 0.012), gridMat, 0, 2.995, z, Math.PI / 2);
+    for (const x of [-2.4, 0, 2.4]) for (const z of [-0.6, 1.2, 3.0]) {
+      add(new THREE.PlaneGeometry(1.26, 0.66), gridMat, x, 2.992, z, Math.PI / 2);
+      add(new THREE.PlaneGeometry(1.2, 0.6), lightMat, x, 2.99, z, Math.PI / 2);
+    }
     add(new THREE.PlaneGeometry(2.6, 1.3), skyMat, 4.49, 1.75, 0.2, 0, -Math.PI / 2);                                                        // a window
     for (const dz of [-0.65, 0.65]) add(new THREE.PlaneGeometry(0.06, 1.3), wallMat, 4.48, 1.75, 0.2 + dz, 0, -Math.PI / 2);                 // its mullions
+    const jointMat = new THREE.MeshStandardMaterial({ color: '#aeb6bc', roughness: 0.8 });
+    for (let x = -3.6; x < 4.5; x += 1.2) add(new THREE.PlaneGeometry(0.008, 2.9), jointMat, x, 1.55, 4.095, 0, Math.PI);                     // panel joints, behind
+    for (let z = -0.6; z < 4.1; z += 1.2) if (Math.abs(z - 0.2) > 1.4) add(new THREE.PlaneGeometry(0.008, 2.9), jointMat, 4.495, 1.55, z, 0, -Math.PI / 2);
+    add(new THREE.PlaneGeometry(9, 0.1), jointMat, 0, 0.05, 4.09, 0, Math.PI);                                                                // skirting
+    add(new THREE.PlaneGeometry(7, 0.1), jointMat, 4.49, 0.05, 0.6, 0, -Math.PI / 2);
     shell.traverse((o) => o.layers.set(ENV_LAYER));
     scene.add(shell);
   }
@@ -509,7 +522,7 @@ export function startLab(lab, opts = {}) {
   function flyTo(name, instant) {
     const v = lab.views[name];
     if (!v) return;
-    if (renderer.xr.isPresenting) { standAt(v); return; }
+    if (renderer.xr.isPresenting) { standAt(v, name); return; }
     const p1 = new THREE.Vector3(...v.eye), t1 = new THREE.Vector3(...v.look);
     if (camera.aspect < 0.9) p1.sub(t1).multiplyScalar(1 + (0.9 - camera.aspect) * 0.5).add(t1);   // narrow screens stand back a little
     if (instant) { camera.position.copy(p1); controls.target.copy(t1); controls.update(); return; }
@@ -700,6 +713,8 @@ export function startLab(lab, opts = {}) {
       marker.material.color.set(ACCENT[look]);
       return;
     }
+    if (id === 'board:wrist') { if (wrist) boardHere(); else boardToWrist(); boardPlaced = true; return; }
+    if (id === 'board:here') { boardHere(); boardPlaced = true; return; }
     const ev = wf.press(id, performance.now() / 1000);
     if (ev.type === 'step') enterStep(true);
     else if (ev.type === 'action') afterAction(ev);
@@ -802,21 +817,54 @@ export function startLab(lab, opts = {}) {
   }
 
   // ---------------------------------------------------------------- the headset
-  // In VR the step panel becomes a board in the room (the native lab's board: a title, rows, buttons a ray presses),
-  // the reader is stood at each step's place, and the controllers' or hands' rays tap parts and buttons.
+  // In VR the step panel becomes a board (the native lab's board: a title, rows, buttons a ray presses) that the
+  // reader can move, or wear on the left wrist. They get about by teleporting (thumbstick forward: an arc; let go to
+  // jump) and snap turns (thumbstick left or right), and work the parts with their hands:
+  //   trigger alone              press a button on the board, or tap a part
+  //   grip alone                 hold a tap or a knob and twist the wrist to turn it
+  //   grip and trigger together  pick a thing up; let either go to put it down
+  // A tracked hand has only a pinch, which presses, and holds on a part that can be worked.
   const boardCanvas = document.createElement('canvas');
-  boardCanvas.width = BOARD_W;
-  boardCanvas.height = BOARD_H;
+  boardCanvas.width = BOARD_W * BOARD_PX;
+  boardCanvas.height = BOARD_H * BOARD_PX;
   const boardTex = new THREE.CanvasTexture(boardCanvas);
   boardTex.colorSpace = THREE.SRGBColorSpace;
-  boardTex.anisotropy = 8;
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.78 * BOARD_H / BOARD_W), new THREE.MeshBasicMaterial({ map: boardTex, transparent: true }));
+  boardTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const BOARD_M = 0.62;          // its width in the room, metres
+  // drawn after everything else and over it: a board pushed into a cabinet is still whole and readable
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_M, BOARD_M * BOARD_H / BOARD_W), new THREE.MeshBasicMaterial({ map: boardTex, depthTest: false, depthWrite: false, toneMapped: false }));
+  board.renderOrder = 10;
   board.visible = false;
-  scene.add(board);
-  let boardHits = [], boardDirty = true, boardNote = null;
+  rig.add(board);                // it belongs to the reader's floor, so it comes along on a teleport
+  let boardHits = [], boardDirty = true, boardNote = null, boardPlaced = false, wrist = false, stoodAt = null;
   chart.onDraw = () => { screenTex.needsUpdate = true; boardDirty = true; };
 
-  function standAt(v) {
+  const headPos = () => camera.getWorldPosition(new THREE.Vector3());
+  const headFwd = () => { const f = camera.getWorldDirection(new THREE.Vector3()).setY(0); return f.lengthSq() < 1e-6 ? new THREE.Vector3(0, 0, -1) : f.normalize(); };
+  // in front of the reader and to their left, below eye level, turned to face them
+  function boardHere() {
+    const at = headPos(), fwd = headFwd(), left = new THREE.Vector3(fwd.z, 0, -fwd.x);
+    const p = at.clone().addScaledVector(fwd, 0.62).addScaledVector(left, 0.5).setY(Math.max(0.95, at.y - 0.3));
+    rig.updateMatrixWorld(true);
+    if (board.parent !== rig) rig.add(board);
+    board.scale.setScalar(1);
+    board.position.copy(rig.worldToLocal(p.clone()));
+    board.lookAt(at.x, at.y - 0.05, at.z);
+    wrist = false;
+    boardDirty = true;
+  }
+  function boardToWrist() {
+    const c = rays.find((r) => r.userData.hand === 'left') || rays[0];
+    c.add(board);
+    board.scale.setScalar(0.5);
+    board.position.set(0.02, 0.16, -0.06);
+    board.rotation.set(-55 * DEG, 20 * DEG, 0);
+    wrist = true;
+    boardDirty = true;
+  }
+  function standAt(v, name) {
+    if (name && name === stoodAt) return;          // the same place: the reader stays where they have walked to
+    stoodAt = name || null;
     const eye = new THREE.Vector3(...v.eye), look = new THREE.Vector3(...v.look);
     const fwd = look.clone().sub(eye).setY(0);
     if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
@@ -826,43 +874,128 @@ export function startLab(lab, opts = {}) {
     const at = look.clone().setY(0).addScaledVector(fwd, -dist);
     rig.position.set(at.x, 0, at.z);
     rig.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0);
-    const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
-    board.position.copy(at).addScaledVector(fwd, 0.75).addScaledVector(left, 0.62).setY(1.32);
-    board.lookAt(at.x, 1.45, at.z);
+    rig.updateMatrixWorld(true);
+    if (!boardPlaced && !wrist) {
+      // until the reader has put it somewhere themselves: to the left of the place, at reading height
+      const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
+      const p = at.clone().addScaledVector(fwd, 0.62).addScaledVector(left, 0.5).setY(1.25);
+      board.position.copy(rig.worldToLocal(p.clone()));
+      board.lookAt(at.x, 1.5, at.z);
+    }
   }
 
   const rays = [];
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
-  dot.renderOrder = 11;
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
+  dot.renderOrder = 12;
   dot.visible = false;
   scene.add(dot);
+  // the teleport arc and where it lands
+  const ARC_N = 62;
+  const arcLine = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC_N * 3), 3)), new THREE.LineBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.9 }));
+  arcLine.frustumCulled = false;
+  arcLine.visible = false;
+  scene.add(arcLine);
+  const landRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.2, 40), new THREE.MeshBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false }));
+  landRing.rotation.x = -Math.PI / 2;
+  landRing.renderOrder = 9;
+  landRing.visible = false;
+  scene.add(landRing);
+  const WALK = { x: [-2.85, 4.3], z: [-1.45, 3.9] };       // the room's floor, a step in from its walls
+  const DOWNWARD = new THREE.Vector3(0, -1, 0);
+  // a spot is free when nothing stands on it: a bench, a cabinet and a cylinder are not floor
+  function spotFree(p) {
+    raycaster.set(new THREE.Vector3(p[0], 2.3, p[2]), DOWNWARD);
+    raycaster.far = 2.25;
+    const hit = raycaster.intersectObjects(meshesShown(), false)[0];
+    raycaster.far = Infinity;
+    return !hit;
+  }
+  function aimTeleport(c) {
+    const ray = controllerRay(c);
+    const a = arc(ray.origin.toArray(), ray.direction.toArray());
+    const pos = arcLine.geometry.attributes.position;
+    for (let i = 0; i < ARC_N; i++) { const p = a.pts[Math.min(i, a.pts.length - 1)]; pos.setXYZ(i, p[0], p[1], p[2]); }
+    pos.needsUpdate = true;
+    const ok = inBounds(a.land, WALK) && spotFree(a.land);
+    arcLine.visible = true;
+    arcLine.material.color.set(ok ? UI.gold : UI.bad);
+    landRing.visible = !!a.land;
+    if (a.land) { landRing.position.set(a.land[0], 0.01, a.land[2]); landRing.material.color.set(ok ? UI.gold : UI.bad); }
+    c.userData.land = ok ? a.land : null;
+  }
+  function teleport(land) {
+    const h = headPos();
+    rig.position.fromArray(rigAfterTeleport(rig.position.toArray(), h.toArray(), land));
+    stoodAt = '(walked)';
+  }
+  function snapTurn(turn) {
+    const r = rigAfterTurn(rig.position.toArray(), rig.rotation.y, headPos().toArray(), turn);
+    rig.position.fromArray(r.at);
+    rig.rotation.y = r.yaw;
+  }
+  // the thumbstick: forward to aim and let go to jump, left or right for a turn of 30 degrees
+  function tickSticks() {
+    let aiming = false;
+    for (const c of rays) {
+      const pad = c.userData.pad;
+      if (!pad || !pad.axes || pad.axes.length < 4 || held.has(c)) { c.userData.aim = false; continue; }
+      const sx = pad.axes[2], sy = pad.axes[3];
+      if (sy < -0.6 && !aiming) { c.userData.aim = true; aiming = true; aimTeleport(c); continue; }
+      if (c.userData.aim && sy > -0.3) {
+        c.userData.aim = false;
+        if (c.userData.land) { teleport(c.userData.land); buzz(c); }
+      } else if (c.userData.aim) { aiming = true; aimTeleport(c); continue; }
+      if (Math.abs(sx) > 0.7 && !c.userData.turned) { c.userData.turned = true; snapTurn(sx > 0 ? -30 * DEG : 30 * DEG); }
+      if (Math.abs(sx) < 0.3) c.userData.turned = false;
+    }
+    if (!aiming) { arcLine.visible = false; landRing.visible = false; }
+  }
+
   for (let i = 0; i < 2; i++) {
     const c = renderer.xr.getController(i);
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -2.5)]), new THREE.LineBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.7 }));
     c.add(line);
     rig.add(c);
-    // Pull the trigger (or pinch) on a button or a part to press it. On a part that a hands-on step wants worked,
-    // keep hold: twist your wrist to turn a tap further, carry a flask over what it is poured into and tip it,
-    // shake a funnel, pull a hose or a stopper away. Letting go anywhere else puts the part back.
-    const start = () => {
+    Object.assign(c.userData, { trigger: false, grip: false, hand: '', isHand: false, pad: null, tap: null });
+    const what = () => intent({ trigger: c.userData.trigger, grip: c.userData.grip, hand: c.userData.isHand });
+    // a button going down: on the board first (its bar moves it, its buttons press), then on the parts
+    const btnDown = (which) => {
+      c.userData[which] = true;
+      if (held.has(c)) { if (what() === 'grab' && held.get(c).kind === 'turn') { held.delete(c); grabAlong(c); } return; }
       const ray = controllerRay(c);
       const hit = boardHit(ray);
-      if (hit) { if (hit.id) press(hit.id); return; }
-      const pick = pickAlong(ray);
-      if (!pick) return;
-      const x = openAction(pick);
-      if (!x || !x.gesture || x.gesture === 'turn') tapped(pick);
-      if (x && x.gesture) grab(c, pick, x);
+      if (hit) {
+        if (hit.bar && !hit.id && !wrist) dragBoard(c);
+        else if (hit.id && which === 'trigger') press(hit.id);
+        return;
+      }
+      const w = what();
+      if (w === 'grab') { c.userData.tap = null; grabAlong(c); }
+      else if (w === 'turn') turnAlong(c);
+      else if (w === 'press') c.userData.tap = pickAlong(ray);       // pressed when the trigger comes up, unless the grip joins it
     };
-    c.addEventListener('selectstart', start);
-    c.addEventListener('squeezestart', start);
-    c.addEventListener('selectend', () => release(c));
-    c.addEventListener('squeezeend', () => release(c));
-    c.addEventListener('connected', (e) => { c.userData.pad = e.data && e.data.gamepad; });
+    const btnUp = (which) => {
+      c.userData[which] = false;
+      const h = held.get(c);
+      if (h) { release(c); c.userData.tap = null; return; }
+      if (which === 'trigger' && c.userData.tap) { const pick = c.userData.tap; c.userData.tap = null; if (!c.userData.grip) tapped(pick); }
+    };
+    c.addEventListener('selectstart', () => btnDown('trigger'));
+    c.addEventListener('squeezestart', () => btnDown('grip'));
+    c.addEventListener('selectend', () => btnUp('trigger'));
+    c.addEventListener('squeezeend', () => btnUp('grip'));
+    c.addEventListener('connected', (e) => {
+      const src = e.data || {};
+      c.userData.pad = src.gamepad || null;
+      c.userData.hand = src.handedness || '';
+      c.userData.isHand = !!src.hand;
+      line.visible = src.targetRayMode !== 'gaze';
+    });
+    c.addEventListener('disconnected', () => { release(c); Object.assign(c.userData, { trigger: false, grip: false, pad: null, tap: null, aim: false }); });
     rays.push(c);
   }
   // ---- hands on the parts (headset only)
-  const held = new Map();       // controller -> what it is holding
+  const held = new Map();       // controller -> what it is holding: a part, a tap being turned, or the board
   const openAction = (pick) => {
     const a = wf.step.act || {};
     if (a.kind !== 'do' || wf.running) return null;
@@ -871,63 +1004,98 @@ export function startLab(lab, opts = {}) {
   };
   const buzz = (c, ms = 40) => { try { const h = c.userData.pad && c.userData.pad.hapticActuators; if (h && h[0]) h[0].pulse(0.6, ms); } catch (e) { /* no haptics */ } };
   const rollOf = (c) => new THREE.Euler().setFromQuaternion(c.getWorldQuaternion(new THREE.Quaternion()), 'ZXY').z;
-  function grab(c, pick, x) {
-    if (held.has(c)) return;
-    const node = pickNodes(pick).find((n) => n.isGroup) || null;      // only a part that is one piece can be carried
-    const h = { pick, x, node, roll: rollOf(c), turned: 0, last: c.getWorldPosition(new THREE.Vector3()), travel: 0, fired: false };
-    if (node && x.gesture !== 'turn') {
-      c.updateMatrixWorld(true);
-      node.updateMatrixWorld(true);
-      h.home = { pos: node.position.clone(), quat: node.quaternion.clone() };
-      h.start = node.getWorldPosition(new THREE.Vector3());
-      h.offset = new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(node.matrixWorld);
-    }
-    held.set(c, h);
+  // small enough to pick up: a vial, a flask, a spatula, a dewar; not a bench or an instrument
+  const sizeBox = new THREE.Box3(), sizeV = new THREE.Vector3(), handy = new Map();
+  const isHandy = (node) => {
+    if (!handy.has(node)) { sizeBox.setFromObject(node); sizeBox.getSize(sizeV); handy.set(node, !sizeBox.isEmpty() && Math.max(sizeV.x, sizeV.y, sizeV.z) < 0.5); }
+    return handy.get(node);
+  };
+  function hold(c, h) {
+    held.set(c, { roll: rollOf(c), last: c.getWorldPosition(new THREE.Vector3()), travel: 0, fired: false, ...h });
     buzz(c);
   }
+  // grip alone: something that turns. Each 35 degrees of twist is another notch, for as long as the step takes one
+  function turnAlong(c) {
+    const pick = pickAlong(controllerRay(c));
+    const x = pick && openAction(pick);
+    if (x && x.gesture === 'turn') hold(c, { kind: 'turn', pick, x });
+  }
+  // grip and trigger: pick the thing up
+  function grabAlong(c) {
+    const pick = pickAlong(controllerRay(c));
+    if (!pick) return;
+    const x = openAction(pick);
+    if (x && x.gesture === 'turn') { hold(c, { kind: 'turn', pick, x }); return; }
+    const node = pickNodes(pick).find((n) => n.isGroup) || null;      // only a part that is one piece can be carried
+    if (!node || !(x && x.gesture ? true : isHandy(node))) {
+      if (c.userData.isHand) tapped(pick);                            // a pinch on a part that is only pressed
+      return;
+    }
+    c.updateMatrixWorld(true);
+    node.updateMatrixWorld(true);
+    hold(c, { kind: 'part', pick, x: x && x.gesture ? x : null, node,
+      home: { pos: node.position.clone(), quat: node.quaternion.clone() },
+      start: node.getWorldPosition(new THREE.Vector3()),
+      offset: new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(node.matrixWorld) });
+  }
+  function dragBoard(c) {
+    c.updateMatrixWorld(true);
+    board.updateMatrixWorld(true);
+    hold(c, { kind: 'board', offset: new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(board.matrixWorld) });
+    boardDirty = true;
+  }
   function fire(c, h) {
-    if (!openAction(h.pick)) return;
+    if (!h.x || !openAction(h.pick)) return;
     h.fired = true;
     buzz(c, 80);
-    tapped(h.pick, { carried: !!h.home });
+    tapped(h.pick, { carried: h.kind === 'part' });
   }
   function release(c) {
     const h = held.get(c);
     if (!h) return;
     held.delete(c);
-    const g = h.x.gesture;
-    const moved = h.start ? h.node.getWorldPosition(new THREE.Vector3()).distanceTo(h.start) : 0;
+    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; return; }
+    if (h.kind !== 'part') return;
+    const g = h.x && h.x.gesture;
+    const moved = h.node.getWorldPosition(new THREE.Vector3()).distanceTo(h.start);
     if (!h.fired && g === 'pull' && moved > 0.08) fire(c, h);
     if (!h.fired && g === 'carry' && nearTarget(h) < 0.3) fire(c, h);
-    if (!h.fired && g !== 'turn' && h.travel < 0.04) fire(c, h);          // a plain press still counts
-    if (h.home) {
-      // let go: an unused part goes back where it was; after an action the model is put in its true state
-      if (h.fired) { syncScene(false); setMarks(marksFor(wf.step)); } else { h.node.position.copy(h.home.pos); h.node.quaternion.copy(h.home.quat); }
+    if (!h.fired && g && h.travel < 0.04) fire(c, h);                 // picked up and put straight down still counts
+    if (!g && h.travel < 0.04) tapped(h.pick);                        // and on any other part it is a tap
+    // let go: an unused part goes back where it was; after an action the model is put in its true state
+    if (h.fired) { syncScene(false); setMarks(marksFor(wf.step)); }
+    else {
+      const p0 = h.node.position.clone(), q0 = h.node.quaternion.clone();
+      tween(0.25, (k) => { h.node.position.lerpVectors(p0, h.home.pos, ease(k)); h.node.quaternion.slerpQuaternions(q0, h.home.quat, ease(k)); });
     }
   }
   const nearTarget = (h) => {
-    const t = h.x.over && (pickNodes(h.x.over)[0] || nodes.get(h.x.over));
+    const t = h.x && h.x.over && (pickNodes(h.x.over)[0] || nodes.get(h.x.over));
     return t ? h.node.getWorldPosition(new THREE.Vector3()).setY(0).distanceTo(t.getWorldPosition(new THREE.Vector3()).setY(0)) : 0;
   };
-  const gm = new THREE.Matrix4(), gs = new THREE.Vector3();
+  const gm = new THREE.Matrix4(), gs = new THREE.Vector3(), gi = new THREE.Matrix4();
+  function follow(c, o, offset) {
+    gm.multiplyMatrices(c.matrixWorld, offset);
+    if (o.parent) { o.parent.updateMatrixWorld(true); gm.premultiply(gi.copy(o.parent.matrixWorld).invert()); }
+    const s = o.scale.clone();
+    gm.decompose(o.position, o.quaternion, gs);
+    o.scale.copy(s);
+  }
   function tickHeld() {
     for (const [c, h] of held) {
-      const g = h.x.gesture;
-      if (g === 'turn') {
-        // every 35 degrees of twist is another notch, for as long as the step will take one
+      if (h.kind === 'turn') {
         let d = rollOf(c) - h.roll;
         if (d > Math.PI) d -= 2 * Math.PI;
         if (d < -Math.PI) d += 2 * Math.PI;
         if (Math.abs(d) > 35 * DEG) { h.roll = rollOf(c); if (openAction(h.pick)) { buzz(c); tapped(h.pick); } }
         continue;
       }
-      if (!h.home || !h.node) continue;
-      gm.multiplyMatrices(c.matrixWorld, h.offset);
-      if (h.node.parent) gm.premultiply(new THREE.Matrix4().copy(h.node.parent.matrixWorld).invert());
-      gm.decompose(h.node.position, h.node.quaternion, gs);
+      if (h.kind === 'board') { follow(c, board, h.offset); continue; }
+      follow(c, h.node, h.offset);
       const now = c.getWorldPosition(new THREE.Vector3());
       h.travel += now.distanceTo(h.last);
       h.last.copy(now);
+      const g = h.x && h.x.gesture;
       if (g === 'shake' && h.travel > 0.7) { h.travel = 0.05; fire(c, h); }
       if (g === 'pour' && !h.fired) {
         const up = new THREE.Vector3(0, 1, 0).applyQuaternion(h.node.getWorldQuaternion(new THREE.Quaternion()));
@@ -938,6 +1106,7 @@ export function startLab(lab, opts = {}) {
 
   const m4 = new THREE.Matrix4();
   function controllerRay(c) {
+    c.updateMatrixWorld(true);
     m4.identity().extractRotation(c.matrixWorld);
     const ray = new THREE.Ray();
     ray.origin.setFromMatrixPosition(c.matrixWorld);
@@ -951,31 +1120,41 @@ export function startLab(lab, opts = {}) {
     if (!h) return null;
     const x = h.uv.x * BOARD_W, y = (1 - h.uv.y) * BOARD_H;
     const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
-    return { id: b ? b.id : null, point: h.point };
+    return { id: b ? b.id : null, point: h.point, bar: y <= BOARD_BAR };
   }
   renderer.xr.addEventListener('sessionstart', () => {
     // a headset draws everything twice at a high frame rate: the lacquer layer is dropped there, glass keeps its shine
     for (const [k, m] of matCache) if (m.isMeshPhysicalMaterial && !(MATS[k.split('|')[0]] || {}).glassy) { m.userData.coat = m.clearcoat; m.clearcoat = 0; }
-    sun.castShadow = false;          // a headset draws everything twice already
+    renderer.shadowMap.autoUpdate = false;    // shadows stay, but their map is redrawn a few times a second, not every frame
     controls.enabled = false;
     board.visible = true;
     camera.position.set(0, 0, 0);
     camera.rotation.set(0, 0, 0);
-    standAt(lab.views[wf.step.view] || Object.values(lab.views)[0]);
+    camera.layers.enable(ENV_LAYER);          // in a headset you stand in the room: it has its ceiling and all four walls
+    stoodAt = null;
+    boardPlaced = false;
+    if (wrist) boardHere();
+    standAt(lab.views[wf.step.view] || Object.values(lab.views)[0], wf.step.view || '(first)');
     boardDirty = true;
   });
   renderer.xr.addEventListener('sessionend', () => {
     for (const m of matCache.values()) if (m.userData.coat != null) m.clearcoat = m.userData.coat;
+    for (const c of [...held.keys()]) release(c);
+    camera.layers.disable(ENV_LAYER);
+    renderer.shadowMap.autoUpdate = true;
     envSoon(300);
-    sun.castShadow = true;
     controls.enabled = true;
     board.visible = false;
     dot.visible = false;
+    arcLine.visible = false;
+    landRing.visible = false;
     rig.position.set(0, 0, 0);
     rig.rotation.set(0, 0, 0);
     flyTo(wf.step.view || Object.keys(lab.views)[0], true);
     resize();
   });
+  // the headset blurs the edge of what it draws to save work; the board sits off to one side, so that is turned off
+  try { renderer.xr.setFoveation(0); } catch (e) { /* not on this browser */ }
   if (navigator.xr && navigator.xr.isSessionSupported) {
     navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
       if (!ok) return;
@@ -999,6 +1178,7 @@ export function startLab(lab, opts = {}) {
   resize();
 
   const clock = new THREE.Clock();
+  let xrFrame = 0;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     tick(dt);
@@ -1009,10 +1189,12 @@ export function startLab(lab, opts = {}) {
     if (!renderer.xr.isPresenting) controls.update();
     else {
       if (boardDirty) {
-        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote);
+        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board') });
         boardTex.needsUpdate = true;
         boardDirty = false;
       }
+      tickSticks();
+      if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
       dot.visible = false;
       for (const c of rays) {
         const hit = boardHit(controllerRay(c));
@@ -1027,6 +1209,9 @@ export function startLab(lab, opts = {}) {
   buildRopes();
   enterStep(false);
   captureEnv();
-  window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo };
+  // xr: the headset's own functions, so that a check can drive them without a headset
+  const xr = { rays, board, held, rig, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+  window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
 }

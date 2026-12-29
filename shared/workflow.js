@@ -348,7 +348,7 @@ export function rng(seed) {
 // Every lab must pass this before it is shown: ids are unique, taps point at real parts, poses move real parts.
 // Replace or remove steps by id, in the introduction and every route: { stepId: { act, text, ... } | null }.
 // It is how a lab's quiz steps are turned into hands-on ones without rewriting the route around them.
-const HOW = { turn: 'hold the trigger on it and twist', pour: 'grab it, carry it over and tip it', carry: 'grab it and carry it across', shake: 'grab it and shake', pull: 'grab it and pull it away' };
+const HOW = { turn: 'hold the grip on it and twist', pour: 'grip and trigger to pick it up, then tip it over', carry: 'grip and trigger to pick it up, carry it across', shake: 'grip and trigger to pick it up, then shake', pull: 'grip and trigger, then pull it away' };
 
 export function handsOn(lab, patches) {
   const fix = (steps) => steps.flatMap((s) => (s.id in patches ? (patches[s.id] === null ? [] : [{ ...s, ...patches[s.id] }]) : [s]));
