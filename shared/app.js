@@ -1201,10 +1201,49 @@ export function startLab(lab, opts = {}) {
         if (hit) { dot.position.copy(hit.point); dot.visible = true; break; }
       }
     }
+    tickTags();
     scene.updateMatrixWorld();
     updateMarks(clock.elapsedTime);
     renderer.render(scene, camera);
   });
+
+  // ---- name tags: every part a step asks for carries a small dark plate with its name, as on a plant drawing.
+  // They turn to face whoever is looking.
+  const tags = [];
+  {
+    const wanted = new Set();
+    for (const r of lab.routes) for (const st of [...lab.intro, ...r.steps]) {
+      const a = st.act || {};
+      if (a.kind === 'tap') wanted.add([].concat(a.target)[0]);
+      if (a.kind === 'do') for (const x of a.actions) wanted.add([].concat(x.target)[0]);
+    }
+    scene.updateMatrixWorld(true);
+    const box = new THREE.Box3(), top = new THREE.Vector3(), ws = new THREE.Vector3();
+    for (const pick of wanted) {
+      const info = lab.info[pick];
+      const all = pickNodes(pick);
+      if (!info || !info.name || !all.length || tags.length >= 30) continue;
+      const host = all.find((n) => n.isGroup) || all[0];
+      box.makeEmpty();
+      host.traverse((o) => { if (o.isMesh && !o.userData.rope) box.expandByObject(o); });
+      if (box.isEmpty()) continue;
+      const text = info.name.toUpperCase().slice(0, 24);
+      const w = 0.012 + 0.0078 * text.length, h = 0.018;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), labelMaterial({ id: 'tag:' + pick, text, size: [w, h], ink: '#ffffff', bg: '#262b30', lit: true }));
+      m.material.side = THREE.DoubleSide;
+      top.set((box.min.x + box.max.x) / 2, box.max.y + 0.028, (box.min.z + box.max.z) / 2);
+      host.add(m);
+      m.position.copy(host.worldToLocal(top.clone()));
+      host.getWorldScale(ws);
+      m.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z);
+      tags.push({ m, host });
+    }
+  }
+  const tq = new THREE.Quaternion(), cq = new THREE.Quaternion();
+  function tickTags() {
+    camera.getWorldQuaternion(cq);
+    for (const t of tags) t.m.quaternion.copy(t.host.getWorldQuaternion(tq).invert()).multiply(cq);
+  }
 
   buildRopes();
   enterStep(false);

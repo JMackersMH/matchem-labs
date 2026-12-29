@@ -1,7 +1,7 @@
 // A TA Instruments Discovery DSC on its table, with its nitrogen purge and cooler, and the bench kit: microbalance,
 // Tzero pans and lids, the sealing press. Inside the cell two raised platforms carry the sample pan (front) and the
 // reference pan (rear). A teaching model: right in what is where, no maker's marks. Pans are drawn larger than life.
-import { collector, room, table, gasCylinder, microbalance, ROOM_INFO, vial, spatula, tweezers, tissueBox, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, table, gasCylinder, microbalance, ROOM_INFO, vial, spatula, tweezers, tissueBox, BENCH_Y as B } from '../shared/parts.js';
 
 const T = 0.9;
 
@@ -79,6 +79,16 @@ export function buildModel() {
   p.group('pressLever', { in: 'press', at: [0, 0.27, -0.03], rot: [-35, 0, 0] });
   p.cyl('pressLeverBar', 0.009, 0.26, { in: 'pressLever', at: [0, 0, 0.13], rot: [90, 0, 0], mat: 'chrome' });
   p.sph('pressLeverKnob', 0.02, { in: 'pressLever', at: [0, 0, 0.27], mat: 'dark' });
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitDsc', { in: 'dsc', at: [0, 0.13, 0], size: [0.42, 0.26, 0.5] }, { vent: false, plate: 'DSC · −90 to 550 °C\npurge N₂ 50 mL/min' });
+  fit(p, 'fitCooler', { in: 'cooler', at: [0, 0.29, 0], size: [0.4, 0.55, 0.5] }, { plate: 'REFRIGERATED COOLER\nR-404A' });
+  // the purge gas fittings at the back of the cell, each with its nut and tag
+  for (const [k, x, text] of [[0, -0.14, 'PURGE'], [1, -0.07, 'BASE']]) {
+    p.cyl('port' + k, 0.008, 0.03, { in: 'dsc', at: [x, 0.2, -0.262], rot: [90, 0, 0], mat: 'brass' });
+    p.cyl('portNut' + k, 0.012, 0.01, { in: 'dsc', at: [x, 0.2, -0.258], rot: [90, 0, 0], mat: 'steel' });
+    tag(p, 'portTag' + k, text, { in: 'dsc', at: [x, 0.235, -0.252], rot: [0, 180, 0] });
+  }
+  p.label('hotSign', 'HOT SURFACE', [0.1, 0.022], { in: 'dsc', at: [0, 0.261, 0.2], rot: [-90, 0, 0], ink: '#15191d', bg: '#ffc233', weight: 600 });
   return p.parts;
 }
 

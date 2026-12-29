@@ -1,7 +1,7 @@
 // The Quantum Design MPMS3, drawn from simple shapes: the cabinet, the sample transport on its top, and (with the
 // front panel off) the helium dewar, the superconducting magnet, the pickup coils and the sample chamber the rod goes
 // down. The inside is a diagram: right in what is where, not to scale in the small parts.
-import { collector, room, ROOM_INFO, vial, washBottle, tissueBox, tweezers, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, ROOM_INFO, vial, washBottle, tissueBox, tweezers, BENCH_Y as B } from '../shared/parts.js';
 
 export const SAMPLE_Y = 0.55;   // the middle of the pickup coils
 
@@ -123,6 +123,16 @@ export function buildModel() {
   p.cyl('tapeCore', 0.0135, 0.018, { in: 'tape', mat: 'card' });
 
   detail(p, bx, bz);
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitCab', { in: 'cabinet', at: [0, 0.66, 0], size: [0.89, 1.2, 0.9] }, { plate: 'SQUID MAGNETOMETER\n7 T · 1.8 – 400 K\nliquid helium inside' });
+  fit(p, 'fitPump', { in: 'pump', at: [0, 0.33, 0], size: [0.5, 0.62, 0.5] }, { vent: 'left', plate: 'HELIUM COMPRESSOR\n230 V · 2.2 kW' });
+  // the bolt circle round the top flange, lifting eyes, and castors under the cabinet
+  for (let k = 0; k < 12; k++) p.cyl('topBolt' + k, 0.007, 0.012, { in: 'cabinet', at: [0.2 * Math.sin(k * Math.PI / 6), 1.29, 0.2 * Math.cos(k * Math.PI / 6)], mat: 'steel' });
+  for (const [k, x, z] of [[0, -0.38, -0.38], [1, 0.38, -0.38], [2, -0.38, 0.38], [3, 0.38, 0.38]]) {
+    p.torus('liftEye' + k, 0.018, 0.005, { in: 'cabinet', at: [x, 1.305, z], rot: [90, 45, 0], mat: 'steel' });
+  }
+  tag(p, 'quenchTag', 'QUENCH VENT · KEEP CLEAR', { in: 'cabinet', at: [0, 1.2, -0.447], rot: [0, 180, 0] });
+  p.label('fieldSign', 'STRONG MAGNETIC FIELD\nno pacemakers · no loose steel', [0.34, 0.09], { in: 'cabinet', at: [-0.447, 1.0, 0.1], rot: [0, -90, 0], ink: '#15191d', bg: '#ffc233', weight: 600 });
   return p.parts;
 }
 

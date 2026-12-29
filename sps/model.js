@@ -1,7 +1,7 @@
 // A spark plasma sintering furnace of the FCT HP D type: a water-cooled vacuum chamber between two rams that both
 // press the graphite die and carry the current through it, a pyrometer looking down the upper ram, the hydraulic
 // cylinder above, and the bench where the die is lined, filled and assembled. A teaching model, no maker's marks.
-import { collector, room, microbalance, ROOM_INFO, vial, spatula, glovesBox, tissueBox, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, microbalance, ROOM_INFO, vial, spatula, glovesBox, tissueBox, BENCH_Y as B } from '../shared/parts.js';
 
 const CY = 1.2;   // the height of the die in the chamber
 
@@ -116,6 +116,21 @@ export function buildModel() {
   p.box('caliperJawA', [0.006, 0.003, 0.04], { in: 'calipers', at: [-0.085, 0.0015, 0.02], mat: 'steel' });
   p.box('caliperJawB', [0.006, 0.003, 0.04], { in: 'calipers', at: [-0.05, 0.0015, 0.02], mat: 'steel' });
   p.rbox('caliperHead', [0.04, 0.008, 0.025], 0.002, { in: 'calipers', at: [-0.04, 0.004, 0], mat: 'dark' });
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitBase', { in: 'frame', at: [0, 0.38, -0.1], size: [1.1, 0.75, 0.95] }, { vent: 'left', plate: 'SPARK PLASMA SINTERING\n250 kN · 10 kA · 2200 °C' });
+  fit(p, 'fitHead', { in: 'frame', at: [0, 2, -0.1], size: [1.1, 0.22, 0.5] }, { vent: false, mains: false });
+  fit(p, 'fitPump', { in: 'pump', at: [0, 0.17, 0], size: [0.3, 0.3, 0.45] }, { vent: false, mains: false, plate: 'ROTARY VANE PUMP' });
+  // tie-rod nuts on the frame, the water-cooling lines of the rams, the bus bars that carry the current
+  for (const [k, x] of [[0, -0.48], [1, 0.48]]) for (const [j, y] of [[0, 0.77], [1, 2.125]]) {
+    p.cyl('tieNut' + k + j, 0.04, 0.03, { in: 'frame', at: [x, y, -0.1], mat: 'darkSteel' });
+    p.cyl('tieStud' + k + j, 0.02, 0.05, { in: 'frame', at: [x, y + 0.02, -0.1], mat: 'steel' });
+  }
+  for (const [k, y] of [[0, 0.9], [1, 1.52]]) {
+    p.box('busBar' + k, [0.5, 0.012, 0.06], { in: 'frame', at: [0.24, y, -0.33], mat: 'copper' });
+    for (let j = 0; j < 3; j++) p.cyl('busBolt' + k + j, 0.008, 0.02, { in: 'frame', at: [0.36 + j * 0.05, y, -0.33], mat: 'steel' });
+    for (const [c, dz, col] of [['In', -0.03, 'blue'], ['Out', 0.03, 'red']]) p.cyl('ramWater' + k + c, 0.006, 0.3, { in: 'frame', at: [-0.2, y, -0.36 + dz], rot: [0, 0, 90], mat: col });
+  }
+  p.label('pinchSign', 'CRUSH HAZARD\nkeep hands clear of the rams', [0.3, 0.07], { in: 'frame', at: [0, 2.0, 0.152], ink: '#15191d', bg: '#ffc233', weight: 600 });
   return p.parts;
 }
 

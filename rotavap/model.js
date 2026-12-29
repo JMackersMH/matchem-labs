@@ -2,7 +2,7 @@
 // lift that turns an inclined flask in the bath, a vertical condenser with a receiving flask, a diaphragm pump with
 // its controller, and a recirculating chiller. Every hose is drawn from the thing it leaves to the thing it joins.
 // A teaching model: right in what connects to what, with no maker's marks.
-import { collector, room, table, pipe, run, ROOM_INFO, tissueBox, glovesBox, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, table, pipe, run, ROOM_INFO, tissueBox, glovesBox, BENCH_Y as B } from '../shared/parts.js';
 
 const T = 0.9;
 const HX = 0.05, HZ = -0.1;                 // the head
@@ -116,6 +116,15 @@ export function buildModel() {
   p.group('chart', { at: [bx - 0.5, B + 0.25, bz - 0.3], pick: 'chart' });
   p.box('chartBoard', [0.3, 0.36, 0.006], { in: 'chart', mat: 'paper' });
   p.label('chartText', 'SOLVENT   mbar for 40 °C\nacetone     556\nDCM         atm.\nethanol     175\nethyl acetate 240\nmethanol    337\ntoluene      77\nwater        72', [0.28, 0.34], { in: 'chart', at: [0, 0, 0.004], ink: '#1d3446', bg: '#f2efe6' });
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitChiller', { in: 'chiller', at: [0, 0.3, 0], size: [0.36, 0.58, 0.44] }, { plate: 'RECIRCULATING CHILLER\n−10 to 40 °C' });
+  fit(p, 'fitPump', { in: 'pump', at: [0, 0.09, 0], size: [0.2, 0.18, 0.24] }, { vent: false, plate: 'DIAPHRAGM PUMP · 2 mbar' });
+  fit(p, 'fitBath', { in: 'bath', at: [0, 0.07, 0], size: [0.34, 0.14, 0.32] }, { vent: false, screws: false });
+  // the lift column's scale and stop, and the warning on the bath
+  for (let k = 0; k < 9; k++) p.box('liftTick' + k, [k % 4 ? 0.012 : 0.022, 0.002, 0.001], { in: 'stand', at: [0, 0.16 + k * 0.05, -0.0945], mat: 'dark' });
+  p.rbox('liftStop', [0.11, 0.02, 0.11], 0.004, { in: 'stand', at: [0, 0.645, -0.14], mat: 'dark' });
+  p.cyl('liftStopScrew', 0.006, 0.03, { in: 'stand', at: [0.06, 0.645, -0.14], rot: [0, 0, 90], mat: 'steel' });
+  p.label('bathSign', 'HOT WATER', [0.09, 0.02], { in: 'bath', at: [0, 0.11, 0.1605], ink: '#15191d', bg: '#ffc233', weight: 600 });
   return p.parts;
 }
 

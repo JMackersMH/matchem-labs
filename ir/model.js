@@ -1,7 +1,7 @@
 // A Bruker ALPHA II FT-IR with its diamond ATR module (and, for pellets, a transmission compartment), on an
 // instrument table, with the bench kit for both ways of presenting a solid: nothing at all for ATR; a mortar, dry
 // KBr, a die and a hydraulic press for a pellet. A teaching model: right in what is where, no maker's marks.
-import { collector, room, table, ROOM_INFO, vial, washBottle, tissueBox, spatula, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, table, ROOM_INFO, vial, washBottle, tissueBox, spatula, BENCH_Y as B } from '../shared/parts.js';
 
 const T = 0.9;   // the instrument table's top
 
@@ -100,6 +100,13 @@ export function buildModel() {
   p.cyl('holderHole', 0.007, 0.0032, { in: 'holder', at: [0, 0.0015, -0.01], mat: 'key' });
   p.cyl('pelletClear', 0.0065, 0.001, { in: 'holder', at: [0, 0.0036, -0.01], mat: 'quartz', hide: true });
   p.cyl('pelletCloudy', 0.0065, 0.001, { in: 'holder', at: [0, 0.0036, -0.01], mat: 'kbr', hide: true });
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitSpec', { in: 'spec', at: [0, 0.07, 0], size: [0.24, 0.15, 0.3] }, { vent: false, mains: false, plate: 'FT-IR · 4000 – 400 cm⁻¹' });
+  // the purge line and desiccant window at the back of the bench, and the press's gauge
+  p.cyl('desiccantCap', 0.022, 0.008, { in: 'spec', at: [0.07, 0.151, -0.09], mat: 'blue' });
+  p.label('desiccantLabel', 'DESICCANT', [0.05, 0.012], { in: 'spec', at: [0.07, 0.1515, -0.055], rot: [-90, 0, 0], ink: '#15191d', bg: '#d7dbde' });
+  for (const [k, x] of [[0, -0.07], [1, 0.07]]) p.cyl('pressNut' + k, 0.02, 0.014, { in: 'press', at: [x, 0.42, 0], mat: 'darkSteel' });
+  p.label('pressLimit', 'MAX 10 t', [0.07, 0.016], { in: 'press', at: [0, 0.39, 0.061], ink: '#ffffff', bg: '#b02a2a' });
   return p.parts;
 }
 

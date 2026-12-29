@@ -2,7 +2,7 @@
 // the specimen exchange chamber (airlock) with its rod and gate valve, the operator's knobs, and the prep bench with
 // stubs, the height gauge and a sputter coater. With the chamber front off you see the stage under the lens.
 // A teaching model: right in what is where, not a drawing.
-import { collector, room, ROOM_INFO, vial, washBottle, tissueBox, glovesBox, tweezers, BENCH_Y as B, DESK_Y as D } from '../shared/parts.js';
+import { collector, room, fit, tag, ROOM_INFO, vial, washBottle, tissueBox, glovesBox, tweezers, BENCH_Y as B, DESK_Y as D } from '../shared/parts.js';
 
 const CY = 1.0, CZ = -0.12;   // the specimen chamber's centre
 
@@ -121,6 +121,18 @@ export function buildModel() {
   p.cyl('stubInCoater', 0.0075, 0.006, { in: 'coater', at: [0, 0.106, -0.02], mat: 'steel', hide: true });
 
   detail(p, bx, bz);
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitConsole', { in: 'console', at: [0, 0.38, -0.12], size: [0.98, 0.76, 0.95] }, { plate: 'FIELD EMISSION SEM\n0.5 – 30 kV\nSN 4800-1169' });
+  // the bolts of the chamber's side ports, the air mounts it floats on, and the column's clamp rings
+  for (const [s, x] of [['L', -0.226], ['R', 0.226]]) for (let k = 0; k < 8; k++) {
+    p.cyl('chBolt' + s + k, 0.006, 0.006, { in: 'chamber', at: [x, -0.12 + 0.05 * Math.cos(k * Math.PI / 4), -0.12 + 0.05 * Math.sin(k * Math.PI / 4)], rot: [0, 0, 90], mat: 'darkSteel' });
+  }
+  for (const [k, x, z] of [[0, -0.2, -0.2], [1, 0.2, -0.2], [2, -0.2, 0.2], [3, 0.2, 0.2]]) p.cyl('airMount' + k, 0.04, 0.03, { in: 'chamber', at: [x, -0.225, z], mat: 'rubber' });
+  for (const [k, y] of [[0, 1.36], [1, 1.52], [2, 1.72]]) {
+    p.torus('colRing' + k, 0.104, 0.006, { in: 'column', at: [0, y, 0], mat: 'darkSteel' });
+    for (let j = 0; j < 6; j++) p.cyl('colRingBolt' + k + j, 0.005, 0.016, { in: 'column', at: [0.108 * Math.sin(j * Math.PI / 3), y, 0.108 * Math.cos(j * Math.PI / 3)], mat: 'steel' });
+  }
+  p.label('hvSign', 'HIGH VOLTAGE\n30 kV', [0.12, 0.05], { in: 'gun', at: [0, 0, 0.122], ink: '#15191d', bg: '#ffc233', weight: 600 });
   return p.parts;
 }
 

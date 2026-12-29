@@ -1,7 +1,7 @@
 // A work-up bench with three stations: a separating funnel on a ring stand, a Büchner funnel and flask with its
 // vacuum trap and pump, and a hotplate and ice bath for recrystallisation. Glassware is drawn a little larger than
 // life, and every hose runs from the thing it leaves to the thing it joins.
-import { collector, room, table, pipe, run, ROOM_INFO, vial, spatula, tissueBox, glovesBox, washBottle, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, table, pipe, run, ROOM_INFO, vial, spatula, tissueBox, glovesBox, washBottle, BENCH_Y as B } from '../shared/parts.js';
 
 const T = 0.9;
 const EX = -0.55, FX = -0.02, RX = 0.62;     // the three stations along the table
@@ -120,6 +120,10 @@ export function buildModel() {
   p.group('papers', { at: [bx + 0.1, B, bz + 0.1], pick: 'papers' });
   p.cyl('papersBox', 0.05, 0.02, { in: 'papers', at: [0, 0.01, 0], mat: 'navy' });
   p.cyl('papersTop', 0.046, 0.002, { in: 'papers', at: [0, 0.021, 0], mat: 'paper' });
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitPump', { in: 'pump', at: [0, 0.07, 0], size: [0.16, 0.13, 0.2] }, { vent: false, plate: 'VACUUM PUMP' });
+  fit(p, 'fitHotplate', { in: 'hotplate', at: [0, 0.03, 0.01], size: [0.2, 0.06, 0.22] }, { vent: false, screws: false });
+  p.label('hotplateSign', 'HOT', [0.04, 0.016], { in: 'hotplate', at: [-0.06, 0.03, 0.1205], ink: '#15191d', bg: '#ffc233', weight: 600 });
   return p.parts;
 }
 

@@ -1,7 +1,7 @@
 // A Renishaw inVia confocal Raman microscope: the long spectrometer body with the laser behind it, a research
 // microscope on its front inside an interlocked enclosure, and the prep bench. A teaching model: right in what is
 // where and what moves, with no maker's marks. The slide and sample are drawn a little larger than life.
-import { collector, room, table, ROOM_INFO, vial, spatula, tweezers, tissueBox, washBottle, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, table, ROOM_INFO, vial, spatula, tweezers, tissueBox, washBottle, BENCH_Y as B } from '../shared/parts.js';
 
 const T = 0.9;
 
@@ -96,6 +96,13 @@ export function buildModel() {
   p.rbox('gogglesR', [0.05, 0.035, 0.012], 0.006, { in: 'goggles', at: [0.03, 0.02, 0], mat: 'amber' });
   p.box('gogglesArm', [0.004, 0.006, 0.1], { in: 'goggles', at: [-0.057, 0.025, -0.05], mat: 'dark' });
   p.box('gogglesArm2', [0.004, 0.006, 0.1], { in: 'goggles', at: [0.057, 0.025, -0.05], mat: 'dark' });
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitSpec', { in: 'spec', at: [0, 0.12, 0], size: [0.95, 0.24, 0.5] }, { vent: false, plate: 'RAMAN SPECTROMETER\n532 / 785 nm' });
+  // the laser's warning label and key switch, the fibre from laser to spectrometer, the feet of the microscope
+  p.label('laserSign', 'LASER RADIATION\nCLASS 3B · avoid exposure to the beam', [0.3, 0.06], { in: 'laser', at: [0.05, 0.3, 0.046], ink: '#15191d', bg: '#ffc233', weight: 600 });
+  for (const [k, x, z] of [[0, -0.09, -0.13], [1, 0.09, -0.13], [2, -0.09, 0.13], [3, 0.09, 0.13]]) p.cyl('scopeFoot' + k, 0.014, 0.008, { in: 'scope', at: [x, 0.004, z], mat: 'rubber' });
+  for (let k = 0; k < 4; k++) p.cyl('specTopScrew' + k, 0.006, 0.004, { in: 'spec', at: [(k % 2 ? 1 : -1) * 0.44, 0.242, (k < 2 ? 1 : -1) * 0.22], mat: 'steel' });
+  p.label('interlockSign', 'INTERLOCKED ENCLOSURE', [0.2, 0.022], { in: 'hood', at: [0, 0.571, 0.2], rot: [-90, 0, 0], ink: '#ffffff', bg: '#b02a2a' });
   return p.parts;
 }
 

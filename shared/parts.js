@@ -173,6 +173,48 @@ export function room(p, { benchX = BENCH_X, deskX = DESK_X, deskZ = 0.25 } = {})
   p.label('roomEyewashLabel', 'EYE WASH', [0.17, 0.05], { in: 'roomWallKit', at: [-0.45, 1.44, 0.0905], ink: '#ffffff', bg: '#2a8f4f' });
   for (const [i, dx] of [[0, -0.045], [1, 0.045]]) p.cyl('roomEyewashBottle' + i, 0.03, 0.15, { in: 'roomWallKit', at: [-0.45 + dx, 1.29, 0.1], mat: 'plastic' });
 
+  // service trunking along the back wall with its sockets, a clock, and the board every lab writes on
+  p.box('roomTrunk', [7.4, 0.09, 0.045], { at: [0.7, 1.12, -1.652], mat: 'white' });
+  p.box('roomTrunkLine', [7.4, 0.003, 0.002], { at: [0.7, 1.12, -1.629], mat: 'panelGrey' });
+  for (let i = 0; i < 6; i++) {
+    const x = -2.3 + i * 1.2;
+    p.rbox('roomTrunkSocket' + i, [0.15, 0.075, 0.01], 0.004, { at: [x, 1.12, -1.627], mat: 'white' });
+    for (const [j, dx] of [[0, -0.037], [1, 0.037]]) p.box('roomTrunkHoles' + i + j, [0.03, 0.026, 0.002], { at: [x + dx, 1.113, -1.6215], mat: 'key' });
+  }
+  p.group('roomClock', { at: [-2.5, 2.45, -1.672] });
+  p.cyl('roomClockFace', 0.15, 0.02, { in: 'roomClock', rot: [90, 0, 0], mat: 'white' });
+  p.torus('roomClockRim', 0.15, 0.01, { in: 'roomClock', at: [0, 0, 0.01], rot: [90, 0, 0], mat: 'dark' });
+  for (let k = 0; k < 12; k++) p.box('roomClockTick' + k, [0.006, 0.02, 0.002], { in: 'roomClock', at: [0.125 * Math.sin(k * Math.PI / 6), 0.125 * Math.cos(k * Math.PI / 6), 0.011], rot: [0, 0, -k * 30], mat: 'dark' });
+  p.box('roomClockHour', [0.008, 0.07, 0.002], { in: 'roomClock', at: [0.03, 0.018, 0.012], rot: [0, 0, -60], mat: 'dark' });
+  p.box('roomClockMinute', [0.005, 0.11, 0.002], { in: 'roomClock', at: [-0.027, 0.047, 0.013], rot: [0, 0, 30], mat: 'dark' });
+  p.group('roomBoard', { at: [-1.75, 1.78, -1.67] });
+  p.box('roomBoardFrame', [1.3, 0.86, 0.016], { in: 'roomBoard', mat: 'steel' });
+  p.box('roomBoardFace', [1.24, 0.8, 0.004], { in: 'roomBoard', at: [0, 0, 0.008], mat: 'white' });
+  p.box('roomBoardTray', [0.9, 0.012, 0.05], { in: 'roomBoard', at: [0, -0.43, 0.03], mat: 'steel' });
+  for (const [k, x, c] of [[0, -0.2, 'blue'], [1, -0.05, 'red'], [2, 0.1, 'green']]) p.cyl('roomBoardPen' + k, 0.008, 0.12, { in: 'roomBoard', at: [x, -0.416, 0.035], rot: [0, 0, 90], mat: c });
+  p.label('roomBoardRota', 'BOOKING THIS WEEK\nMon  ——  Tue  ——  Wed  FULL\nThu  am only   Fri  ——', [0.62, 0.2], { in: 'roomBoard', at: [-0.26, 0.22, 0.011], ink: '#1d3446', weight: 500 });
+  p.label('roomBoardNote', 'Log every session.\nLeave it as you found it.', [0.5, 0.14], { in: 'roomBoard', at: [0.3, -0.12, 0.011], ink: '#b02a2a', weight: 500 });
+  p.box('roomBoardSheet', [0.21, 0.297, 0.001], { in: 'roomBoard', at: [0.42, 0.2, 0.011], mat: 'paper' });
+  p.label('roomBoardSheetText', 'RISK ASSESSMENT\nread before use', [0.18, 0.06], { in: 'roomBoard', at: [0.42, 0.29, 0.012], ink: '#15191d', weight: 500 });
+  for (const [k, x, y] of [[0, 0.33, 0.33], [1, 0.51, 0.33]]) p.cyl('roomBoardMagnet' + k, 0.012, 0.006, { in: 'roomBoard', at: [x, y, 0.014], rot: [90, 0, 0], mat: k ? 'red' : 'blue' });
+  // a stool beside the desk and a bin at the end of the bench
+  p.group('roomStool', { at: [deskX + 0.85, 0, deskZ + 0.55] });
+  p.cyl('roomStoolSeat', 0.17, 0.05, { in: 'roomStool', at: [0, 0.6, 0], mat: 'dark' });
+  p.cyl('roomStoolLift', 0.022, 0.5, { in: 'roomStool', at: [0, 0.33, 0], mat: 'chrome' });
+  p.cyl('roomStoolCollar', 0.035, 0.12, { in: 'roomStool', at: [0, 0.14, 0], mat: 'dark' });
+  p.torus('roomStoolRing', 0.2, 0.01, { in: 'roomStool', at: [0, 0.24, 0], mat: 'chrome' });
+  for (let k = 0; k < 5; k++) {
+    const a = k * 72 * Math.PI / 180;
+    p.box('roomStoolLeg' + k, [0.03, 0.025, 0.28], { in: 'roomStool', at: [0.14 * Math.sin(a), 0.07, 0.14 * Math.cos(a)], rot: [0, k * 72, 0], mat: 'dark' });
+    p.sph('roomStoolCastor' + k, 0.025, { in: 'roomStool', at: [0.28 * Math.sin(a), 0.025, 0.28 * Math.cos(a)], mat: 'black' });
+    if (k < 3) p.cyl('roomStoolSpoke' + k, 0.006, 0.2, { in: 'roomStool', at: [0.1 * Math.sin(k * 2.094), 0.24, 0.1 * Math.cos(k * 2.094)], rot: [90, k * 120, 0], mat: 'chrome' });
+  }
+  p.group('roomBin', { at: [benchX - 1.0, 0, 0.3] });
+  p.lathe('roomBinBody', [[0, 0], [0.13, 0], [0.15, 0.4], [0.155, 0.42], [0.14, 0.42]], { in: 'roomBin', mat: 'panelGrey' });
+  p.cyl('roomBinLid', 0.152, 0.02, { in: 'roomBin', at: [0, 0.43, 0], mat: 'yellow' });
+  p.box('roomBinPedal', [0.08, 0.015, 0.06], { in: 'roomBin', at: [0, 0.02, 0.16], mat: 'dark' });
+  p.label('roomBinLabel', 'LAB WASTE\nno sharps · no solvents', [0.16, 0.07], { in: 'roomBin', at: [0, 0.26, 0.146], ink: '#15191d', bg: '#ffc233', weight: 600 });
+
   // ---- the prep bench
   p.group('bench', { at: [benchX, 0, 0.1], pick: 'bench' });
   p.box('benchPlinth', [1.46, 0.1, 0.6], { in: 'bench', at: [0, 0.05, -0.02], mat: 'dark' });
@@ -195,6 +237,14 @@ export function room(p, { benchX = BENCH_X, deskX = DESK_X, deskZ = 0.25 } = {})
       p.box('socketSwitch' + i + j, [0.012, 0.016, 0.004], { in: 'bench', at: [x + dx, BENCH_Y + 0.19, -0.308], mat: 'cream' });
     }
   }
+  // service outlets on the spine: nitrogen, vacuum, water, each with its coloured handle and a hose barb
+  for (const [i, x, c, text] of [[0, -0.14, 'yellow', 'N₂'], [1, 0, 'white', 'VAC'], [2, 0.14, 'blue', 'H₂O']]) {
+    p.cyl('turret' + i, 0.016, 0.03, { in: 'bench', at: [x, BENCH_Y + 0.1, -0.305], rot: [90, 0, 0], mat: 'steel' });
+    p.cyl('turretBarb' + i, 0.005, 0.035, { in: 'bench', at: [x, BENCH_Y + 0.085, -0.28], rot: [50, 0, 0], mat: 'brass' });
+    p.rbox('turretHandle' + i, [0.012, 0.045, 0.012], 0.004, { in: 'bench', at: [x, BENCH_Y + 0.135, -0.3], mat: c });
+    p.label('turretLabel' + i, text, [0.04, 0.016], { in: 'bench', at: [x, BENCH_Y + 0.175, -0.3195], ink: '#15191d', bg: '#d7dbde' });
+  }
+  p.label('benchAsset', 'BENCH 2 · PREP', [0.16, 0.022], { in: 'bench', at: [-0.55, 0.868, 0.3305], ink: '#ffffff', bg: '#262b30' });
   // on the shelf: solvent bottles and a box of gloves
   const sy = BENCH_Y + 0.322;
   for (const [i, x, cap, text] of [[0, -0.62, 'red', 'IPA'], [1, -0.5, 'blue', 'EtOH'], [2, -0.38, 'dark', 'H₂O']]) {
@@ -300,6 +350,64 @@ export function table(p, id, at, [w, d], h = 0.9) {
   }
   p.box(id + 'Shelf', [w - 0.12, 0.02, d - 0.12], { in: id, at: [0, 0.2, 0], mat: 'panelGrey' });
   p.box(id + 'Rail', [w - 0.1, 0.06, 0.02], { in: id, at: [0, h - 0.08, d / 2 - 0.05], mat: 'gunmetal' });
+  // what a real bench frame has: a back rail and side rails under the top, stretchers at shelf height, levelling
+  // feet, corner brackets, an edge strip, and a power strip along the back with its lead down a leg
+  p.box(id + 'RailBack', [w - 0.1, 0.06, 0.02], { in: id, at: [0, h - 0.08, -(d / 2 - 0.05)], mat: 'gunmetal' });
+  for (const [i, x] of [[0, -1], [1, 1]]) {
+    p.box(id + 'RailSide' + i, [0.02, 0.06, d - 0.1], { in: id, at: [x * (w / 2 - 0.05), h - 0.08, 0], mat: 'gunmetal' });
+    p.box(id + 'Stretcher' + i, [0.03, 0.03, d - 0.1], { in: id, at: [x * (w / 2 - 0.05), 0.19, 0], mat: 'gunmetal' });
+  }
+  for (const [i, x, z] of [[0, -1, -1], [1, 1, -1], [2, -1, 1], [3, 1, 1]]) {
+    const lx = x * (w / 2 - 0.05), lz = z * (d / 2 - 0.05);
+    p.cyl(id + 'Foot' + i, 0.022, 0.012, { in: id, at: [lx, 0.006, lz], mat: 'rubber' });
+    p.cyl(id + 'FootStud' + i, 0.008, 0.02, { in: id, at: [lx, 0.02, lz], mat: 'steel' });
+    p.box(id + 'Bracket' + i, [0.07, 0.05, 0.004], { in: id, at: [lx - x * 0.05, h - 0.085, lz + z * 0.027], mat: 'steel' });
+    for (const [j, dx] of [[0, -0.02], [1, 0.02]]) p.cyl(id + 'BracketBolt' + i + j, 0.004, 0.004, { in: id, at: [lx - x * 0.05 + dx, h - 0.085, lz + z * 0.031], rot: [90, 0, 0], mat: 'darkSteel' });
+  }
+  p.box(id + 'Edge', [w - 0.02, 0.006, 0.004], { in: id, at: [0, h - 0.02, d / 2 + 0.001], mat: 'steel' });
+  p.rbox(id + 'Power', [0.42, 0.045, 0.05], 0.006, { in: id, at: [w / 2 - 0.34, h - 0.135, -(d / 2 - 0.085)], mat: 'white' });
+  for (let k = 0; k < 4; k++) p.box(id + 'PowerSocket' + k, [0.05, 0.03, 0.002], { in: id, at: [w / 2 - 0.47 + k * 0.075, h - 0.135, -(d / 2 - 0.059)], mat: 'key' });
+  p.box(id + 'PowerSwitch', [0.022, 0.016, 0.006], { in: id, at: [w / 2 - 0.155, h - 0.135, -(d / 2 - 0.058)], mat: 'red' });
+  p.cyl(id + 'PowerLead', 0.005, h - 0.16, { in: id, at: [w / 2 - 0.085, (h - 0.16) / 2 + 0.01, -(d / 2 - 0.085)], mat: 'rubber' });
+  p.rbox(id + 'Crate', [0.36, 0.2, 0.28], 0.01, { in: id, at: [-(w / 2 - 0.32), 0.31, 0.02], mat: 'plastic' });
+  p.box(id + 'CrateLid', [0.37, 0.012, 0.29], { in: id, at: [-(w / 2 - 0.32), 0.416, 0.02], mat: 'blue' });
+  p.label(id + 'CrateLabel', 'SPARES', [0.12, 0.04], { in: id, at: [-(w / 2 - 0.32), 0.31, 0.161], bg: '#f2efe6' });
+}
+
+// A device tag: the small dark plate with white letters that names a thing on a plant drawing.
+export function tag(p, id, text, o = {}) {
+  p.label(id, text, [0.014 + 0.0105 * text.length, 0.022], { ink: '#ffffff', bg: '#262b30', ...o });
+}
+
+// The fittings a casing has on the faces nobody models: screws at the corners of its side panels, a louvred vent,
+// a rating plate, a mains inlet at the back with its lead to the floor, feet. box is { in, at: [x, y, z],
+// size: [w, h, d] } in the same frame as the casing part itself.
+export function fit(p, id, box, { screws = true, vent = 'right', plate = '', mains = true, feet = false, ventY = 0.25 } = {}) {
+  const { at: [x, y, z], size: [w, h, d] } = box;
+  const o = box.in ? { in: box.in } : {};
+  const m = Math.min(0.05, w / 6, h / 6, d / 6);
+  if (screws) for (const [i, sx] of [[0, -1], [1, 1]]) for (const [j, sy, sz] of [[0, -1, -1], [1, 1, -1], [2, -1, 1], [3, 1, 1]]) {
+    p.cyl(id + 'Screw' + i + j, 0.006, 0.004, { ...o, at: [x + sx * (w / 2 + 0.001), y + sy * (h / 2 - m), z + sz * (d / 2 - m)], rot: [0, 0, 90], mat: 'steel' });
+  }
+  if (vent) {
+    const sx = vent === 'left' ? -1 : 1, vy = y - h / 2 + h * ventY, vh = Math.min(0.2, h * 0.3), vd = Math.min(0.34, d * 0.55), n = Math.max(3, Math.round(vh / 0.028));
+    p.box(id + 'VentBack', [0.002, vh + 0.02, vd + 0.02], { ...o, at: [x + sx * (w / 2 + 0.001), vy, z], mat: 'dark' });
+    for (let k = 0; k < n; k++) p.box(id + 'VentSlat' + k, [0.008, 0.008, vd], { ...o, at: [x + sx * (w / 2 + 0.004), vy - vh / 2 + (k + 0.5) * vh / n, z], rot: [0, 0, sx * 30], mat: 'panelGrey' });
+  }
+  if (plate) {
+    const sx = vent === 'left' ? 1 : -1;       // on the side the vent is not
+    p.label(id + 'Plate', plate, [Math.min(0.2, d * 0.45), Math.min(0.09, h * 0.2)], { ...o, at: [x + sx * (w / 2 + 0.002), y - h / 2 + Math.min(0.12, h * 0.3) + 0.03, z - d / 4], rot: [0, sx * 90, 0], ink: '#15191d', bg: '#d7dbde', weight: 500 });
+  }
+  if (mains) {
+    const by = Math.min(y - h / 2 + 0.12, y), bz = z - d / 2;
+    p.rbox(id + 'Inlet', [0.07, 0.05, 0.016], 0.004, { ...o, at: [x + w / 4, by, bz - 0.008], mat: 'black' });
+    p.box(id + 'InletSwitch', [0.02, 0.014, 0.006], { ...o, at: [x + w / 4 - 0.018, by, bz - 0.019], mat: 'red' });
+    p.rbox(id + 'InletPlug', [0.034, 0.028, 0.03], 0.005, { ...o, at: [x + w / 4 + 0.014, by, bz - 0.03], mat: 'rubber' });
+    p.label(id + 'InletLabel', '230 V ~ 50 Hz', [0.07, 0.014], { ...o, at: [x + w / 4, by + 0.04, bz - 0.001], rot: [0, 180, 0], ink: '#15191d', bg: '#d7dbde', weight: 500 });
+  }
+  if (feet) for (const [j, fx, fz] of [[0, -1, -1], [1, 1, -1], [2, -1, 1], [3, 1, 1]]) {
+    p.cyl(id + 'Foot' + j, Math.min(0.02, w / 10), 0.014, { ...o, at: [x + fx * (w / 2 - m), y - h / 2 - 0.007, z + fz * (d / 2 - m)], mat: 'rubber' });
+  }
 }
 
 // a compressed-gas cylinder on its stand, with a two-gauge regulator

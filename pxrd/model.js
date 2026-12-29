@@ -2,7 +2,7 @@
 // theta-theta goniometer (tube arm on the left, detector arm on the right, the sample still and flat at the centre),
 // the two stages this lab uses, and the prep bench. Sizes are close to the real thing (the cabinet is about
 // 1.4 m wide and 1.95 m tall, the goniometer radius is 240 mm); it is a teaching model, not a drawing.
-import { collector, room, ROOM_INFO, vial, washBottle, tissueBox, spatula, BENCH_Y as B } from '../shared/parts.js';
+import { collector, room, fit, tag, ROOM_INFO, vial, washBottle, tissueBox, spatula, BENCH_Y as B } from '../shared/parts.js';
 
 const GY = 1.36;      // the goniometer axis: height
 const GZ = -0.2;      // and how far back the beam plane sits
@@ -151,6 +151,20 @@ export function buildModel() {
   p.cyl('scopeEye', 0.017, 0.02, { in: 'scope', at: [0, 0.185, 0.045], rot: [55, 0, 0], mat: 'rubber' });
 
   detail(p, bx, bz);
+  // ---- fittings: the screws, vents, plates, signs and services a real one has
+  fit(p, 'fitBase', { in: 'cabinet', at: [0, 0.42, 0], size: [1.4, 0.85, 1.16] }, { plate: 'X-RAY DIFFRACTOMETER\n45 kV · 40 mA · Cu Kα\nSN 2203-0417' });
+  fit(p, 'fitTop', { in: 'cabinet', at: [0, 1.4, 0], size: [1.44, 1.1, 1.16] }, { vent: false, mains: false });
+  // cooling water for the tube: flow and return down the back, and the cable entry on the roof
+  for (const [k, x, c] of [['In', -0.42, 'blue'], ['Out', -0.34, 'red']]) {
+    p.cyl('water' + k, 0.011, 0.62, { in: 'cabinet', at: [x, 0.36, -0.6], mat: c });
+    p.cyl('water' + k + 'Nut', 0.016, 0.03, { in: 'cabinet', at: [x, 0.68, -0.6], mat: 'brass' });
+    p.cyl('water' + k + 'Elbow', 0.011, 0.05, { in: 'cabinet', at: [x, 0.69, -0.585], rot: [90, 0, 0], mat: 'brass' });
+  }
+  tag(p, 'waterTag', 'COOLING WATER', { in: 'cabinet', at: [-0.38, 0.78, -0.582], rot: [0, 180, 0] });
+  p.rbox('roofGland', [0.2, 0.06, 0.14], 0.008, { in: 'cabinet', at: [0.45, 2.04, -0.42], mat: 'panelGrey' });
+  for (let k = 0; k < 3; k++) p.cyl('roofGlandCable' + k, 0.01, 0.1, { in: 'cabinet', at: [0.39 + k * 0.06, 2.1, -0.42], mat: 'rubber' });
+  for (const [k, x] of [[0, -0.6], [1, 0.6]]) for (const [j, z] of [[0, -0.5], [1, 0.5]]) p.cyl('lift' + k + j, 0.018, 0.03, { in: 'cabinet', at: [x, 2.025, z], mat: 'steel' });
+  for (const [k, x] of [[0, -0.68], [1, 0.0], [2, 0.68]]) for (const [j, y] of [[0, 1.0], [1, 1.8]]) p.box('hinge' + k + j, [0.03, 0.09, 0.02], { in: 'cabinet', at: [x, y, 0.585], mat: 'steel' });
   return p.parts;
 }
 
