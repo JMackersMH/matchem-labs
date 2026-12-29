@@ -1,0 +1,1032 @@
+// The shell every lab runs in: it builds the model from its parts list, shows the step panel, lets the reader orbit
+// and tap, plays the measurement, and in a headset swaps the panel for a board in the room that a ray can press.
+// A lab supplies data (parts, poses, views, steps) and three functions (run, assess, estimate): see pxrd/lab.js.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { MATS, UI, checkParts } from './parts.js';
+import { Workflow, checkLab } from './workflow.js';
+import { Chart } from './chart.js';
+import { drawBoard, BOARD_W, BOARD_H } from './board.js';
+import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
+
+const DEG = Math.PI / 180;
+const ICON = {
+  theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+  hand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5a1.500 1.500 0 0 1 3 0v5"/><path d="M12 10V7.500a1.500 1.500 0 0 1 3 0V11"/><path d="M15 10.500a1.500 1.500 0 0 1 3 0V15a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.700-2.300L4 15.500a1.600 1.600 0 0 1 2.500-2L9 16"/></svg>',
+  alarm: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.500 14.500 8 8 14.500 1.500 8Z" fill="currentColor"/></svg>',
+};
+// Light or dark, as the design system has it: the person's choice, remembered under vd-theme where storage allows.
+function theme(set) {
+  let t = set;
+  try { if (!t) t = localStorage.getItem('vd-theme'); } catch (e) { /* no storage here */ }
+  if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+  try { if (set) localStorage.setItem('vd-theme', t); } catch (e) { /* no storage here */ }
+  return t;
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+export function startLab(lab, opts = {}) {
+  const problems = [...checkParts(lab.parts), ...checkLab(lab)];
+  if (problems.length) console.error('[lab] ' + problems.join('\n[lab] '));
+
+  // ---------------------------------------------------------------- the page
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <header id="top">
+      <a class="home quiet" href="${opts.home || '../index.html'}">Labs</a>
+      <span class="name">${esc(lab.name)}</span>
+      <span class="count" id="count"></span>
+      <button class="neutral sm" data-b="restart">Restart</button>
+      <button class="icon sm" data-b="theme" aria-label="Light or dark">${ICON.theme}</button>
+    </header>
+    <main id="view"><div id="toast" hidden></div><div id="hint">Drag to look around · pinch or scroll to zoom · tap a part to see what it is</div></main>
+    <section id="panel" aria-live="polite"></section>`;
+  const viewEl = app.querySelector('#view');
+  const panelEl = app.querySelector('#panel');
+  const toastEl = app.querySelector('#toast');
+  const countEl = app.querySelector('#count');
+
+  const wf = new Workflow(lab);
+  const chart = new Chart();
+  chart.canvas.className = 'chart';
+  let lastRun = null;       // the last finished measurement's chart data
+  let liveData = null;
+
+  // ---------------------------------------------------------------- the scene
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: !!window.__keepBuffer });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.xr.enabled = true;
+  viewEl.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const GROUND = { light: '#EFEBE3', dark: '#0B1020' };      // the design system's rail and page
+  const ACCENT = { light: '#007DB8', dark: '#42B8FF' };      // action, and the accent step that reads on night navy
+  let look = theme();
+  scene.background = new THREE.Color(GROUND[look]);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.45;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x4a5660, 0.62));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.85);
+  sun.position.set(2.2, 4.6, 3.2);
+  // one soft shadow map for the whole room: it is what sits the small things on the bench
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -3.4, right: 3.0, top: 2.6, bottom: -2.6, near: 0.5, far: 12 });
+  sun.shadow.bias = -0.0003;
+  sun.shadow.normalBias = 0.012;
+  sun.shadow.radius = 3;
+  scene.add(sun);
+
+  // ---- reflections: what glass, steel and lacquer mirror is the lab itself. The room is photographed in all six
+  // directions from a point in front of the instrument and that picture becomes the environment. The room the reader
+  // sees has no ceiling and only two walls (so they can look in); the rest, with its light panels and a window, is
+  // built here on a layer only that photograph sees.
+  const ENV_LAYER = 1;
+  const shell = new THREE.Group();
+  {
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#c9d1d6', roughness: 0.95 });
+    const lightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 6.8, 6.3) });      // far brighter than white: these are lamps
+    const skyMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 4.2, 5.6) });
+    const add = (g, m, x, y, z, rx = 0, ry = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, ry, 0); shell.add(o); return o; };
+    add(new THREE.PlaneGeometry(9, 7), new THREE.MeshStandardMaterial({ color: '#e6e9eb', roughness: 0.95 }), 0, 3, 0.6, Math.PI / 2);          // ceiling
+    add(new THREE.PlaneGeometry(9, 3), wallMat, 0, 1.5, 4.1, 0, Math.PI);                                                                    // the wall behind the reader
+    add(new THREE.PlaneGeometry(7, 3), wallMat, 4.5, 1.5, 0.6, 0, -Math.PI / 2);                                                             // the right-hand wall
+    for (const x of [-2.4, 0, 2.4]) for (const z of [-0.6, 1.6]) add(new THREE.PlaneGeometry(1.2, 0.3), lightMat, x, 2.99, z, Math.PI / 2);   // strip lights
+    add(new THREE.PlaneGeometry(2.6, 1.3), skyMat, 4.49, 1.75, 0.2, 0, -Math.PI / 2);                                                        // a window
+    for (const dz of [-0.65, 0.65]) add(new THREE.PlaneGeometry(0.06, 1.3), wallMat, 4.48, 1.75, 0.2 + dz, 0, -Math.PI / 2);                 // its mullions
+    shell.traverse((o) => o.layers.set(ENV_LAYER));
+    scene.add(shell);
+  }
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: false });
+  const cubeCam = new THREE.CubeCamera(0.05, 30, cubeRT);
+  cubeCam.position.set(0.15, 1.45, 1.05);
+  cubeCam.layers.enable(ENV_LAYER);
+  let roomEnv = null, envTimer = 0;
+  function captureEnv() {
+    if (renderer.xr.isPresenting) return;                 // never stall a headset frame for this
+    const shadows = renderer.shadowMap.autoUpdate;
+    const arrow = marker.visible;
+    marker.visible = false;
+    cubeCam.update(renderer, scene);
+    marker.visible = arrow;
+    const next = pmrem.fromCubemap(cubeRT.texture);
+    if (roomEnv) roomEnv.dispose();
+    roomEnv = next;
+    scene.environment = roomEnv.texture;
+    scene.environmentIntensity = 1.0;
+    renderer.shadowMap.autoUpdate = shadows;
+  }
+  // the picture is retaken a moment after the scene changes (a door opened, a dewar raised), not every frame
+  function envSoon(ms = 900) { clearTimeout(envTimer); envTimer = setTimeout(captureEnv, ms); }
+
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.02, 60);
+  const rig = new THREE.Group();   // in a headset the reader's floor; on a screen it stays at the origin
+  rig.add(camera);
+  scene.add(rig);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.12;
+  controls.minDistance = 0.12;
+  controls.maxDistance = 8;
+  controls.maxPolarAngle = Math.PI * 0.52;
+
+  // ---- materials and parts
+  const matCache = new Map();
+  function material(name, bothSides = false) {
+    const key = name + (bothSides ? '|2' : '');
+    if (matCache.has(key)) return matCache.get(key);
+    const m = MATS[name] || MATS.white;
+    const fine = m.coat || m.glassy;   // lacquer, epoxy, glass: a clear glossy layer over the colour, which is what mirrors the room
+    const mat = new (fine ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+      color: m.color, roughness: m.rough ?? 0.6, metalness: m.metal ?? 0,
+      transparent: m.opacity != null && m.opacity < 1, opacity: m.opacity ?? 1,
+      emissive: m.glow || '#000000', emissiveIntensity: m.glow ? 1.4 : 0,
+    });
+    if (fine) { mat.clearcoat = m.glassy ? 1 : m.coat; mat.clearcoatRoughness = m.glassy ? 0.04 : 0.18; }
+    mat.envMapIntensity = m.env ?? (m.glassy ? 1.8 : 1);
+    if (mat.transparent) mat.depthWrite = false;
+    if (m.glassy) {
+      // Glass is mostly see-through, but its reflections are not: without this a highlight on a 28 %-opaque flask
+      // would be drawn at 28 % strength. The brighter the reflection at a point, the more opaque that point is.
+      mat.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', 'vec3 shine = totalSpecular;\n#ifdef USE_CLEARCOAT\n shine += (clearcoatSpecularDirect + clearcoatSpecularIndirect) * material.clearcoat;\n#endif\n diffuseColor.a = clamp(diffuseColor.a + dot(shine, vec3(0.45)), 0.0, 1.0);\n#include <opaque_fragment>');
+      };
+    }
+    if (bothSides) mat.side = THREE.DoubleSide;
+    matCache.set(key, mat);
+    return mat;
+  }
+  // a label: its text drawn once on a small canvas
+  const labels = new Map();   // label part id -> { paint(text), base, now }: displays whose reading changes
+  function setLabel(id, text) {
+    const l = labels.get(id);
+    if (l && l.now !== text) { l.paint(text); l.now = text; }
+  }
+  function labelMaterial(p) {
+    const cw = 512, ch = Math.max(16, Math.round(cw * p.size[1] / p.size[0]));
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const x = c.getContext('2d');
+    let tex = null;
+    const paint = (text) => {
+      const lines = String(text).split('\n');
+      x.clearRect(0, 0, cw, ch);
+      if (p.bg) { x.fillStyle = p.bg; x.fillRect(0, 0, cw, ch); }
+      const longest = Math.max(...lines.map((l) => l.length), 1);
+      const px = Math.min(ch * 0.74 / lines.length, cw * 1.45 / longest);
+      x.font = `${p.weight || 700} ${px}px system-ui, "Segoe UI Symbol", sans-serif`;
+      x.textAlign = 'center';
+      x.textBaseline = 'middle';
+      x.fillStyle = p.ink;
+      lines.forEach((l, i) => x.fillText(l, cw / 2, ch / 2 + (i - (lines.length - 1) / 2) * px * 1.08));
+      if (tex) tex.needsUpdate = true;
+    };
+    paint(p.text);
+    labels.set(p.id, { paint, base: p.text, now: p.text });
+    tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const opts = { map: tex, transparent: !p.bg, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+    return p.lit ? new THREE.MeshBasicMaterial(opts) : new THREE.MeshStandardMaterial({ ...opts, roughness: 0.8 });
+  }
+  const screenTex = new THREE.CanvasTexture(chart.canvas);
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+  screenTex.anisotropy = 4;
+  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex });
+
+  const ropeParts = [];
+  const nodes = new Map();   // part id -> Object3D
+  const base = new Map();    // part id -> { pos, rot, show }: how the model starts
+  const root = new THREE.Group();
+  scene.add(root);
+  for (const p of lab.parts) {
+    let o;
+    if (p.shape === 'group') o = new THREE.Group();
+    else {
+      let g;
+      if (p.shape === 'box') g = new THREE.BoxGeometry(...p.size);
+      else if (p.shape === 'cyl') g = new THREE.CylinderGeometry(p.rTop ?? p.r, p.r, p.h, p.r > 0.2 ? 48 : 24);
+      else if (p.shape === 'sphere') g = new THREE.SphereGeometry(p.r, 24, 16);
+      else if (p.shape === 'torus') { g = new THREE.TorusGeometry(p.r, p.tube, 12, 40); g.rotateX(Math.PI / 2); }
+      else if (p.shape === 'lathe') g = new THREE.LatheGeometry(p.profile.map(([r, y]) => new THREE.Vector2(r, y)), p.seg || 32);
+      else if (p.shape === 'rbox') g = new RoundedBoxGeometry(p.size[0], p.size[1], p.size[2], 3, Math.min(p.radius, Math.min(...p.size) / 2 - 1e-4));
+      else if (p.shape === 'label') g = new THREE.PlaneGeometry(p.size[0], p.size[1]);
+      else if (p.shape === 'rope') g = new THREE.BufferGeometry();
+      o = new THREE.Mesh(g, p.screen ? screenMat : p.shape === 'label' ? labelMaterial(p) : material(p.mat, p.shape === 'lathe'));
+      const md = MATS[p.mat] || {};
+      const solid = p.shape !== 'label' && md.opacity == null && !md.glow && !p.screen;
+      o.castShadow = solid && p.id !== 'floor' && p.id !== 'wall' && p.id !== 'wallLeft';
+      o.receiveShadow = solid;
+      if (MATS[p.mat] && MATS[p.mat].opacity != null && MATS[p.mat].opacity < 0.5) o.userData.soft = true;
+      if (MATS[p.mat] && MATS[p.mat].opacity != null) o.renderOrder = 2;
+    }
+    o.name = p.id;
+    if (p.at) o.position.set(...p.at);
+    if (p.rot) o.rotation.set(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG);
+    if (p.scale) o.scale.set(...p.scale);
+    o.visible = !p.hide;
+    if (p.pick) o.userData.pick = p.pick === true ? p.id : p.pick;
+    if (p.shape === 'rope') { o.frustumCulled = false; o.castShadow = true; o.userData.rope = true; ropeParts.push({ p, o }); }
+    (p.in ? nodes.get(p.in) : root).add(o);
+    nodes.set(p.id, o);
+    base.set(p.id, { pos: o.position.clone(), rot: o.rotation.clone(), scale: o.scale.clone(), show: o.visible });
+  }
+  // ---- hoses and cables: each is a simulated rope whose ends ride on whatever they are plugged into
+  const RING = 8, v3 = new THREE.Vector3(), v3b = new THREE.Vector3();
+  function ropePins(p) {
+    const end = (e, last) => {
+      const n = e.in ? nodes.get(e.in) : null;
+      const at = v3.set(...e.at);
+      if (n) n.localToWorld(at);
+      const out = [{ at: at.toArray() }];
+      if (e.dir) {
+        const d = v3b.set(...e.dir);
+        if (n) d.transformDirection(n.matrixWorld); else d.normalize();
+        out.push({ at: [at.x + d.x * 0.035, at.y + d.y * 0.035, at.z + d.z * 0.035], seg: 1, slack: 1 });
+      }
+      return last ? out.reverse() : out;
+    };
+    const a = end(p.a, false), b = end(p.b, true), via = (p.via || []).map((at) => ({ at }));
+    const pins = [...a, ...via, ...b];
+    if (p.b.dir) pins[pins.length - 1] = { ...pins[pins.length - 1], seg: 1, slack: 1 };
+    return pins;
+  }
+  const SUB = 3;   // skin rings per rope segment: the curve through the points is smoothed (Catmull-Rom), so bends are round
+  function ropeSkin(r) {
+    const { n, p } = r.rope, pos = r.pos, nor = r.nor, m = (n - 1) * SUB + 1;
+    const T = new THREE.Vector3(), N = new THREE.Vector3(0, 0, 1), B = new THREE.Vector3(), P = new THREE.Vector3(), Q = new THREE.Vector3();
+    const at = (u, out) => {
+      const i = Math.min(n - 2, Math.floor(u)), t = u - i;
+      const a = Math.max(0, i - 1) * 3, b = i * 3, c = (i + 1) * 3, d = Math.min(n - 1, i + 2) * 3;
+      const t2 = t * t, t3 = t2 * t;
+      for (let k = 0; k < 3; k++) {
+        out.setComponent(k, 0.5 * (2 * p[b + k] + (p[c + k] - p[a + k]) * t + (2 * p[a + k] - 5 * p[b + k] + 4 * p[c + k] - p[d + k]) * t2 + (3 * p[b + k] - p[a + k] - 3 * p[c + k] + p[d + k]) * t3));
+      }
+      return out;
+    };
+    for (let i = 0; i < m; i++) {
+      const u = i / SUB;
+      at(u, P);
+      at(Math.min(n - 1, u + 0.05), T).sub(at(Math.max(0, u - 0.05), Q)).normalize();
+      B.crossVectors(T, N);
+      if (B.lengthSq() < 1e-6) B.set(1, 0, 0);
+      B.normalize();
+      N.crossVectors(B, T).normalize();           // carried along the rope, so the skin does not twist
+      for (let k = 0; k < RING; k++) {
+        const an = k / RING * Math.PI * 2, c = Math.cos(an), sn = Math.sin(an), j = (i * RING + k) * 3;
+        const nx = N.x * c + B.x * sn, ny = N.y * c + B.y * sn, nz = N.z * c + B.z * sn;
+        nor[j] = nx; nor[j + 1] = ny; nor[j + 2] = nz;
+        pos[j] = P.x + nx * r.p.r; pos[j + 1] = P.y + ny * r.p.r; pos[j + 2] = P.z + nz * r.p.r;
+      }
+    }
+    r.o.geometry.attributes.position.needsUpdate = true;
+    r.o.geometry.attributes.normal.needsUpdate = true;
+  }
+  const ropeOpts = (r) => ({ floor: r.p.floor ?? 0.012 });
+  function buildRopes() {
+    root.updateMatrixWorld(true);
+    for (const r of ropeParts) {
+      r.rope = settleRope(makeRope(ropePins(r.p), { seg: r.p.seg || 12, slack: r.p.slack, stiff: r.p.stiff }), ropeOpts(r));
+      const n = (r.rope.n - 1) * SUB + 1, idx = [];
+      r.pos = new Float32Array(n * RING * 3);
+      r.nor = new Float32Array(n * RING * 3);
+      for (let i = 0; i < n - 1; i++) for (let k = 0; k < RING; k++) {
+        const a = i * RING + k, b = i * RING + (k + 1) % RING, c = a + RING, d = b + RING;
+        idx.push(a, c, b, b, c, d);
+      }
+      r.o.geometry.setAttribute('position', new THREE.BufferAttribute(r.pos, 3));
+      r.o.geometry.setAttribute('normal', new THREE.BufferAttribute(r.nor, 3));
+      r.o.geometry.setIndex(idx);
+      r.awake = 0;
+      r.seen = r.o.visible;
+      ropeSkin(r);
+    }
+  }
+  function tickRopes(dt) {
+    if (!ropeParts.length) return;
+    root.updateMatrixWorld(true);
+    for (const r of ropeParts) {
+      if (!r.o.visible) { r.seen = false; continue; }
+      const moved = movePins(r.rope, ropePins(r.p));
+      // an end that has jumped (a step entered, a hose that has just appeared) is not a swing: fall straight into place
+      if (!r.seen || moved > 0.06) { settleRope(r.rope, ropeOpts(r), 200); r.seen = true; r.awake = 0; ropeSkin(r); continue; }
+      if (moved > 1e-6) r.awake = 120;
+      if (r.awake <= 0) continue;
+      const h = Math.min(dt, 1 / 30) / 2;
+      const far = Math.max(stepRope(r.rope, h, ropeOpts(r)), stepRope(r.rope, h, ropeOpts(r)));
+      r.awake = far > 1.5e-5 ? Math.max(r.awake, 20) : r.awake - 1;
+      ropeSkin(r);
+    }
+  }
+  // a tap on a hose gives it a push away from the reader
+  function nudgeRope(o, point, dir) {
+    const r = ropeParts.find((x) => x.o === o);
+    if (!r) return;
+    kickRope(r.rope, point.toArray(), [dir.x * 0.012, dir.y * 0.012 + 0.004, dir.z * 0.012]);
+    r.awake = 200;
+  }
+
+  const pickOf = (o) => { for (let n = o; n; n = n.parent) if (n.userData.pick) return n.userData.pick; return null; };
+  const pickNodes = (pick) => [...nodes.values()].filter((o) => o.userData.pick === pick);
+
+  // ---- tweens: everything that moves does so through this list
+  const tweens = [];
+  function tween(secs, onUpdate, onDone, pose = false) {
+    const t = { t: 0, secs: Math.max(secs, 0.001), onUpdate, onDone, pose };
+    tweens.push(t);
+    return t;
+  }
+  const ease = (k) => k * k * (3 - 2 * k);
+  function tick(dt) {
+    for (let i = tweens.length - 1; i >= 0; i--) {
+      const t = tweens[i];
+      t.t += dt;
+      const k = Math.min(1, t.t / t.secs);
+      t.onUpdate(k);
+      if (k >= 1) { tweens.splice(i, 1); if (t.onDone) t.onDone(); }
+    }
+  }
+
+  const ambient = new Map();
+  function tickAmbient(dt) {
+    for (const m of ambient.values()) {
+      if (m.spin) m.o.rotation[m.spin[0]] += m.spin[1] * 2 * Math.PI * dt;
+      if (m.loop) { m.t += dt; const k = (m.t / m.loop.secs) % 1; m.o.position.copy(m.origin); m.o.position[m.loop.axis] += m.loop.by * k; }
+    }
+  }
+
+  let aftermath = false;
+  // After a run, and on the result step, the model shows what the choices led to (lab.outcome names the poses).
+  function showOutcome(animate) {
+    if (!lab.outcome || aftermath) return;
+    const s = wf.step, kind = (s.act || {}).kind, i = wf.steps.findIndex((x) => (x.act || {}).kind === 'run');
+    if (kind === 'result' || (wf.ran && i >= 0 && wf.i >= i)) { applyPose(lab.outcome(wf.choices), animate); aftermath = true; }
+  }
+
+  function applyPose(names, animate) {
+    for (const raw of [].concat(names || [])) {
+      const name = raw.replace(/\{(\w+)\}/g, (_, k) => wf.choices[k]);
+      const pose = lab.poses[name];
+      if (!pose) continue;
+      for (const [id, to] of Object.entries(pose)) {
+        const o = nodes.get(id);
+        if (!o) continue;
+        if (to.show != null) o.visible = to.show;
+        // things that keep moving while this pose holds: a turning flask (spin: [axis, turns a second]), bubbles
+        // rising again and again (loop: { axis, by, secs, phase })
+        if (to.spin !== undefined || to.loop !== undefined) {
+          const m = ambient.get(id) || { o, origin: o.position.clone(), t: 0 };
+          if (to.spin !== undefined) m.spin = to.spin || null;
+          if (to.loop !== undefined) { m.loop = to.loop || null; m.t = (to.loop && to.loop.phase || 0) * (to.loop ? to.loop.secs : 1); }
+          ambient.set(id, m);
+        }
+        if (to.scale) {
+          const s1 = new THREE.Vector3(...to.scale);
+          if (!animate) o.scale.copy(s1);
+          else { const s0 = o.scale.clone(); tween(to.secs || 1.6, (k) => o.scale.lerpVectors(s0, s1, ease(k)), null, true); }
+        }
+        const p1 = to.at ? new THREE.Vector3(...to.at) : null;
+        const r1 = to.rot ? to.rot.map((d) => d * DEG) : null;
+        if (!animate) {
+          if (p1) o.position.copy(p1);
+          if (r1) o.rotation.set(...r1);
+        } else if (p1 || r1) {
+          const p0 = o.position.clone(), r0 = [o.rotation.x, o.rotation.y, o.rotation.z];
+          tween(to.secs || 0.8, (k) => {
+            const e = ease(k);
+            if (p1) o.position.lerpVectors(p0, p1, e);
+            if (r1) o.rotation.set(r0[0] + (r1[0] - r0[0]) * e, r0[1] + (r1[1] - r0[1]) * e, r0[2] + (r1[2] - r0[2]) * e);
+          }, null, true);
+        }
+      }
+    }
+  }
+
+  // Put the model in the state the steps so far leave it in. Going back, or changing an earlier choice, is then
+  // never out of step with the room.
+  function syncScene(animateEnter) {
+    for (let i = tweens.length - 1; i >= 0; i--) if (tweens[i].pose) tweens.splice(i, 1);   // the camera keeps flying
+    for (const [id, b] of base) {
+      const o = nodes.get(id);
+      o.position.copy(b.pos);
+      o.rotation.copy(b.rot);
+      o.scale.copy(b.scale);
+      o.visible = b.show;
+    }
+    ambient.clear();
+    aftermath = false;
+    for (const [id, l] of labels) setLabel(id, l.base);
+    const steps = wf.steps;
+    for (let j = 0; j <= wf.i && j < steps.length; j++) {
+      const s = steps[j];
+      const a = s.act || {};
+      applyPose(s.pose, animateEnter && j === wf.i);
+      if (a.kind === 'do') {
+        const seen = {};
+        for (const id of wf.rec(s).order) {
+          const x = a.actions.find((y) => y.id === id), k = seen[id] || 0;
+          seen[id] = k + 1;
+          applyPose(poseOf(x, k), false);
+          const r = readoutOf(x, k);
+          if (r) setLabel(r.part, readText(r, 1));
+        }
+        if (wf.isDone(s)) applyPose(a.donePose, false);
+      }
+      if (a.kind === 'tap' && wf.done[s.id]) applyPose(a.pose, false);
+      if (a.kind === 'choice' && wf.choices[a.key] != null) {
+        const o = a.options.find((x) => x.id === wf.choices[a.key]);
+        if (o) applyPose(o.pose, false);
+      }
+    }
+    showOutcome(false);
+  }
+
+  const poseOf = (x, k) => (x.poses ? x.poses[k % x.poses.length] : x.pose);
+  const readoutOf = (x, k) => (x.readouts ? x.readouts[k % x.readouts.length] : x.readout);
+  // a display's reading part-way (k from 0 to 1) through a change
+  function readText(r, k) {
+    if (r.text != null) return r.text;
+    const v = r.log ? r.from * (r.to / r.from) ** k : r.from + (r.to - r.from) * k;
+    const t = r.places != null ? v.toFixed(r.places) : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toPrecision(2);
+    return (r.pre || '') + t + (r.unit ? ' ' + r.unit : '') + (r.post || '');
+  }
+
+  // A short flourish on a part when the reader does something: stirring a pestle, tapping a capillary.
+  function playFx(list, then) {
+    const fxs = [].concat(list || []);
+    if (!fxs.length) { then(); return; }
+    let left = fxs.length;
+    for (const fx of fxs) {
+      const o = nodes.get(fx.part);
+      const p0 = o.position.clone(), r0 = o.rotation.clone(), s0 = o.scale.clone(), v0 = o.visible;
+      const secs = fx.secs || 1.4, amp = fx.amp || 0.01, ax = fx.axis || 'y';
+      tween(secs, (k) => {
+        const w = Math.sin(Math.PI * k);
+        if (fx.kind === 'stir') {
+          o.position.set(p0.x + Math.cos(k * secs * 9) * amp * w, p0.y, p0.z + Math.sin(k * secs * 9) * amp * w);
+        } else if (fx.kind === 'shake') {
+          o.position[ax] = p0[ax] + Math.sin(k * secs * 38) * amp * w;
+        } else if (fx.kind === 'spin') {
+          o.rotation[ax] = r0[ax] + k * (fx.turns || 1) * 2 * Math.PI;
+        } else if (fx.kind === 'dip') {
+          o.position[ax] = p0[ax] + w * amp;
+        } else if (fx.kind === 'flash') {
+          // there only for part of the time: a stream of liquid while a flask is tipped
+          o.visible = k >= (fx.from ?? 0.25) && k <= (fx.to ?? 0.75);
+        } else if (fx.kind === 'puff') {
+          // a puff of vapour: appears, drifts, swells and is gone
+          const j = Math.max(0, (k - (fx.from ?? 0)) / (1 - (fx.from ?? 0)));
+          o.visible = k >= (fx.from ?? 0) && k < 1;
+          const by = fx.by || [0, 0.08, 0];
+          o.position.set(p0.x + by[0] * j, p0.y + by[1] * j, p0.z + by[2] * j);
+          o.scale.setScalar(0.4 + (fx.grow || 1.6) * j);
+        } else if (fx.kind === 'visit') {
+          // carried somewhere, tipped, and put back: pouring from a flask, a syringe to a septum
+          const e = ease(Math.min(1, k * 3.3, (1 - k) * 3.3));
+          if (fx.at) o.position.set(p0.x + (fx.at[0] - p0.x) * e, p0.y + (fx.at[1] - p0.y) * e, p0.z + (fx.at[2] - p0.z) * e);
+          if (fx.rot) o.rotation.set(r0.x + (fx.rot[0] * DEG - r0.x) * e, r0.y + (fx.rot[1] * DEG - r0.y) * e, r0.z + (fx.rot[2] * DEG - r0.z) * e);
+        }
+      }, () => {
+        o.position.copy(p0);
+        o.rotation.copy(r0);
+        o.scale.copy(s0);
+        o.visible = v0;
+        if (--left === 0) then();
+      });
+    }
+  }
+
+  // ---- the camera: each step has a place to look from
+  function flyTo(name, instant) {
+    const v = lab.views[name];
+    if (!v) return;
+    if (renderer.xr.isPresenting) { standAt(v); return; }
+    const p1 = new THREE.Vector3(...v.eye), t1 = new THREE.Vector3(...v.look);
+    if (camera.aspect < 0.9) p1.sub(t1).multiplyScalar(1 + (0.9 - camera.aspect) * 0.5).add(t1);   // narrow screens stand back a little
+    if (instant) { camera.position.copy(p1); controls.target.copy(t1); controls.update(); return; }
+    const p0 = camera.position.clone(), t0 = controls.target.clone();
+    tween(0.9, (k) => {
+      const e = ease(k);
+      camera.position.lerpVectors(p0, p1, e);
+      controls.target.lerpVectors(t0, t1, e);
+    });
+  }
+
+  // ---- the marker: a gold arrow over what the step is about, and a glow on it
+  const marker = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1, 20), new THREE.MeshBasicMaterial({ color: ACCENT[look], depthTest: false, transparent: true }));
+  marker.rotation.x = Math.PI;
+  marker.renderOrder = 10;
+  marker.visible = false;
+  scene.add(marker);
+  let marked = [];          // pick ids the arrow cycles over
+  const glowing = [];       // [mesh, its own material]
+  function setMarks(picks) {
+    for (const [m, own] of glowing) m.material = own;
+    glowing.length = 0;
+    marked = [].concat(picks || []);
+    for (const pick of marked) {
+      for (const n of pickNodes(pick)) {
+        n.traverse((m) => {
+          if (!m.isMesh || !m.material.isMeshStandardMaterial || m.material.map) return;   // not the screen, not a label
+          const g = m.material.clone();
+          g.emissive = new THREE.Color(ACCENT.dark);
+          glowing.push([m, m.material]);
+          m.material = g;
+        });
+      }
+    }
+  }
+  const box = new THREE.Box3(), tmp = new THREE.Vector3(), camPos = new THREE.Vector3();
+  function visibleBox(o, out) {
+    out.makeEmpty();
+    (function walk(n) {
+      if (!n.visible) return;
+      if (n.isMesh) { n.geometry.computeBoundingBox(); out.union(new THREE.Box3().copy(n.geometry.boundingBox).applyMatrix4(n.matrixWorld)); }
+      for (const c of n.children) walk(c);
+    })(o);
+    return out;
+  }
+  function updateMarks(time) {
+    const pulse = 0.25 + 0.25 * Math.sin(time * 5);
+    for (const [m] of glowing) m.material.emissiveIntensity = pulse;
+    const target = marked.map((p) => pickNodes(p).find((n) => shown(n))).find(Boolean);
+    if (!target) { marker.visible = false; return; }
+    visibleBox(target, box);
+    if (box.isEmpty()) { marker.visible = false; return; }
+    box.getCenter(tmp);
+    camera.getWorldPosition(camPos);
+    const s = THREE.MathUtils.clamp(camPos.distanceTo(tmp) * 0.045, 0.012, 0.12);
+    marker.scale.set(s, s, s);
+    marker.position.set(tmp.x, box.max.y + s * (0.75 + 0.2 * Math.sin(time * 4)), tmp.z);
+    marker.visible = true;
+  }
+  const shown = (o) => { for (let n = o; n && n !== scene; n = n.parent) if (!n.visible) return false; return true; };
+
+  // ---- tapping parts
+  const raycaster = new THREE.Raycaster();
+  function meshesShown() {
+    const out = [];
+    (function walk(n) { if (!n.visible) return; if (n.isMesh) out.push(n); for (const c of n.children) walk(c); })(root);
+    return out;
+  }
+  function pickAlong(ray) {
+    raycaster.ray.copy(ray);
+    const all = raycaster.intersectObjects(meshesShown(), false);
+    if (all[0] && all[0].object.userData.rope) nudgeRope(all[0].object, all[0].point, ray.direction);
+    const hits = all.map((h) => ({ pick: pickOf(h.object), soft: !!h.object.userData.soft })).filter((h) => h.pick);
+    if (!hits.length) return null;
+    const a = wf.step.act || {};
+    if (a.kind === 'tap') {
+      const want = hits.find((h) => [].concat(a.target).includes(h.pick));
+      if (want) return want.pick;
+    }
+    return (hits.find((h) => !h.soft) || hits[0]).pick;
+  }
+  function tapped(pick, how = {}) {
+    const ev = wf.tap(pick, performance.now() / 1000);
+    const info = lab.info[pick] || { name: pick, text: '' };
+    if (ev.type === 'action') { afterAction(ev, how); return; }
+    if (ev.type === 'blocked') { toast(info.name, 'Not yet.' + (ev.need ? ' First: ' + ev.need.toLowerCase() + '.' : '')); return; }
+    if (ev.type === 'miss') {
+      const want = lab.info[ev.want] || { name: ev.want };
+      toast(info.name, 'Not this one for the current step. Look for the ' + want.name.toLowerCase() + ' (the arrow).');
+      return;
+    }
+    toast(info.name, info.text);
+  }
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const pick = pickAlong(raycaster.ray.clone());
+    if (pick) tapped(pick); else toastEl.hidden = true;
+  });
+
+  let toastTimer = 0;
+  function toast(title, text) {
+    toastEl.innerHTML = `<b>${esc(title)}</b>${text ? '<span>' + esc(text) + '</span>' : ''}`;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 9000);
+    boardNote = { title, text };
+    boardDirty = true;
+    const hint = document.getElementById('hint');
+    if (hint) hint.remove();
+  }
+  toastEl.addEventListener('click', () => { toastEl.hidden = true; });
+
+  // ---------------------------------------------------------------- the panel
+  function render() {
+    const v = wf.view();
+    countEl.textContent = v.total ? `Step ${v.n} of ${v.total}` : `Step ${v.n}`;
+    let h = '';
+    if (v.canMode) h += `<div class="seg mode" role="group" aria-label="Mode"><button class="${v.practice ? '' : 'on'}" data-b="mode:guided">Guided</button><button class="${v.practice ? 'on' : ''}" data-b="mode:practice">Practice</button></div>`;
+    if (v.place) h += `<div class="label">${esc(v.place)}${v.practice ? ' · Practice' : ''}</div>`;
+    h += `<h2>${esc(v.title)}</h2>`;
+    for (const t of v.text) h += `<p>${esc(t)}</p>`;
+    if (v.canMode && v.practice) h += '<p class="note">Practice: the same procedure with the instructions, arrows and checklists taken away. You can ask for a step\u2019s instructions; each time counts as a hint.</p>';
+    const live = !!(wf.step.act && wf.step.act.live);
+    const reasons = (v.why ? `<p class="why"><b>Why</b>${esc(v.why)}</p>` : '') + (v.watch ? `<p class="watch"><b>${ICON.alarm}Watch out</b>${esc(v.watch)}</p>` : '');
+    if (!live) h += reasons;
+    if (live) h += '<div class="chartSlot"></div>';
+    if (v.kind === 'tap') {
+      h += `<div class="act ${v.done ? 'ok' : ''}">${v.done ? 'Done' : ICON.hand + esc(v.prompt)}</div>`;
+    }
+    if (v.kind === 'do') {
+      h += `<div class="prompt">${ICON.hand}${esc(v.prompt || 'Do it on the model')}</div><div class="options">`;
+      for (const o of v.todo) h += `<button class="opt task ${o.done ? 'on' : ''}" data-b="${esc(o.id)}" ${o.open ? '' : 'disabled'}><span>${esc(o.label)}${o.many && o.n ? ' <i>&times;' + o.n + '</i>' : ''}</span><small>${o.done ? 'Done' : o.optional && !o.n ? 'If you think it is needed' : ''}</small></button>`;
+      h += '</div>';
+      if (v.progress) h += `<p class="note">${esc(v.progress)}</p>`;
+      if (v.canRedo) h += '<button class="quiet sm redo" data-b="redo">Undo and do this step again</button>';
+    }
+    if (v.canHint) h += '<button class="outlined sm hintBtn" data-b="hint">Show me this step (a hint)</button>';
+    if (v.kind === 'choice') {
+      h += `<div class="prompt">${esc(v.prompt)}</div><div class="options">`;
+      for (const o of v.options) h += `<button class="opt ${o.chosen ? 'on' : ''}" data-b="${esc(o.id)}"><span>${esc(o.label)}</span>${o.sub ? '<small>' + esc(o.sub) + '</small>' : ''}</button>`;
+      h += '</div>';
+    }
+    if (v.kind === 'set') {
+      if (v.prompt) h += `<div class="prompt">${esc(v.prompt)}</div>`;
+      h += '<div class="fields">';
+      for (const f of v.fields) {
+        h += `<div class="field"><label>${esc(f.label)}</label>`;
+        if (f.type === 'number') h += `<div class="stepper"><button data-b="f:${f.key}:-1" aria-label="less">&minus;</button><output>${esc(f.value)}</output><button data-b="f:${f.key}:1" aria-label="more">+</button></div>`;
+        else h += '<div class="seg">' + f.options.map((o) => `<button class="${o.chosen ? 'on' : ''}" data-b="${esc(o.id)}">${esc(o.label)}</button>`).join('') + '</div>';
+        h += '</div>';
+      }
+      h += '</div>';
+    }
+    if (v.note) h += `<p class="note">${esc(v.note)}</p>`;
+    if (v.kind === 'run') h += `<button class="run primary" data-b="run" ${v.running ? 'disabled' : ''}>${esc(v.runLabel)}</button>`;
+    if (showsChart() && !live) h += '<div class="chartSlot"></div>';
+    if (live) h += reasons;
+    if (v.feedback) {
+      h += `<div class="score">${esc(v.score)}</div><ul class="feedback">`;
+      for (const f of v.feedback) h += `<li class="${f.ok ? 'ok' : 'bad'}"><b>${f.ok ? '' : ICON.alarm}${esc(f.title)}</b><span>${esc(f.text)}</span></li>`;
+      h += '</ul>';
+    }
+    h += `<nav><button class="neutral" data-b="back" ${v.canBack ? '' : 'disabled'}>Back</button>`;
+    h += v.last ? '<button class="primary" data-b="restart">Start again</button>' : `<button class="primary" data-b="next" ${v.canNext ? '' : 'disabled'}>Next</button>`;
+    h += '</nav>';
+    const keep = panelEl.scrollTop;
+    panelEl.innerHTML = h;
+    const slot = panelEl.querySelector('.chartSlot');
+    if (slot) slot.appendChild(chart.canvas);
+    panelEl.scrollTop = panelEl.dataset.step === v.id ? keep : 0;
+    panelEl.dataset.step = v.id;
+    boardDirty = true;
+  }
+  const showsChart = () => { const s = wf.step, k = (s.act || {}).kind; return k === 'run' || k === 'result' || !!(s.act && s.act.live) || !!s.chart; };
+  panelEl.addEventListener('click', (e) => { const b = e.target.closest('[data-b]'); if (b && !b.disabled) press(b.dataset.b); });
+  app.querySelector('#top').addEventListener('click', (e) => { const b = e.target.closest('[data-b]'); if (b) press(b.dataset.b); });
+
+  function press(id) {
+    const hint = document.getElementById('hint');
+    if (hint && wf.i > 0) hint.remove();
+    if (id === 'theme') {
+      look = theme(look === 'dark' ? 'light' : 'dark');
+      scene.background.set(GROUND[look]);
+      marker.material.color.set(ACCENT[look]);
+      return;
+    }
+    const ev = wf.press(id, performance.now() / 1000);
+    if (ev.type === 'step') enterStep(true);
+    else if (ev.type === 'action') afterAction(ev);
+    else if (ev.type === 'change') { refreshScreen(); render(); }
+    else if (ev.type === 'run') startRun();
+  }
+
+  function afterAction(ev, how = {}) {
+    setMarks([]);
+    render();
+    if (ev.action) {
+      const x = ev.action, r = readoutOf(x, ev.index);
+      playFx(how.carried ? [].concat(x.fx || []).filter((f) => f.kind !== 'visit') : x.fx, () => {
+        applyPose(poseOf(x, ev.index), true);
+        if (r) { if (r.text != null) setLabel(r.part, r.text); else tween(r.secs || 1, (k) => setLabel(r.part, readText(r, k)), null, true); }
+        if (ev.complete) applyPose(ev.act.donePose, true);
+        const say = x.says ? x.says[Math.min(ev.index, x.says.length - 1)] : x.say;
+        if (say) toast(x.label, say);
+        envSoon(1800);
+        refreshScreen();
+        setMarks(marksFor(wf.step));
+        render();
+      });
+      return;
+    }
+    playFx(ev.act.fx, () => {
+      if (ev.act.kind === 'tap') applyPose(ev.act.pose, true);
+      else syncScene(false);
+      refreshScreen();
+      setMarks(marksFor(wf.step));
+      render();
+    });
+  }
+  const marksFor = (s) => {
+    if (wf.practice && !wf.shown[s.id]) return [];
+    const a = s.act || {};
+    if (a.kind === 'tap') return wf.done[s.id] ? [] : [].concat(a.target);
+    if (a.kind === 'do') { const rec = wf.rec(s); return [...new Set(a.actions.filter((x) => wf.actionOpen(a, x, rec) && !(wf.actionDone(x, rec) && !x.optional && x.finishOn == null)).flatMap((x) => [].concat(x.target)))]; }
+    return s.mark || [];
+  };
+
+  function refreshScreen() {
+    const s = wf.step, a = s.act || {};
+    if (a.live && lab.preview) { liveData = lab.preview(wf.choices); chart.set(liveData); chart.draw(1); return; }
+    if ((a.kind === 'result' || a.kind === 'run') && lastRun && wf.ran) { chart.set(lastRun); chart.draw(1); return; }
+    // a choice made after the run (shutting a line down, say) clears it: the result is then drawn from the choices as they stand
+    if (a.kind === 'result') { lastRun = lab.run(wf.choices).data; chart.set(lastRun); chart.draw(1); return; }
+    if (!wf.running) chart.idle(lab.screenIdle || 'Ready', lab.screenTitle || lab.name);
+  }
+
+  function enterStep(animate) {
+    syncScene(animate);
+    const s = wf.step;
+    if (s.view) flyTo(s.view, !animate);
+    setMarks(marksFor(s));
+    refreshScreen();
+    render();
+    envSoon();
+    toastEl.hidden = true;
+    boardNote = null;
+  }
+
+  // ---- the measurement: the model moves, the data draws itself on the PC and in the panel
+  const spinning = [];
+  function startRun() {
+    const run = lab.run(wf.choices);
+    render();
+    applyPose(run.pose, true);
+    chart.set(run.data);
+    const starts = (run.motion || []).map((m) => ({ m, o: nodes.get(m.part) }));
+    spinning.length = 0;
+    for (const s of run.spin || []) spinning.push({ o: nodes.get(s.part), prop: s.prop, rate: s.rps * 2 * Math.PI });
+    const shakes = (run.shake || []).map((s) => ({ s, o: nodes.get(s.part), y0: nodes.get(s.part).position[s.prop] }));
+    const pending = [...(run.events || [])].sort((a, b) => a.at - b.at);
+    tween(run.secs, (k) => {
+      // what goes wrong, goes wrong where the reader can see it: a flask that bumps, a die that cracks
+      while (pending.length && k >= pending[0].at) {
+        const ev = pending.shift();
+        playFx(ev.fx, () => {});
+        applyPose(ev.pose, true);
+        if (ev.say) toast(ev.title || 'Look', ev.say);
+      }
+      for (const { m, o } of starts) setProp(o, m.prop, m.from + (m.to - m.from) * (m.sweeps ? tri(k * m.sweeps) : k));
+      for (const { s, o, y0 } of shakes) o.position[s.prop] = y0 + Math.sin(k * run.secs * 2 * Math.PI * s.hz) * s.amp;
+      chart.draw(k);
+    }, () => {
+      spinning.length = 0;
+      wf.finishRun();
+      lastRun = run.data;
+      syncScene(false);
+      chart.draw(1);
+      render();
+    });
+  }
+  const tri = (x) => { const f = x % 2; return f < 1 ? f : 2 - f; };
+  function setProp(o, prop, v) {
+    if (prop[0] === 's') o.scale[prop[1]] = v;
+    else if (prop[0] === 'r') o.rotation[prop[1]] = v * DEG;
+    else o.position[prop] = v;
+  }
+
+  // ---------------------------------------------------------------- the headset
+  // In VR the step panel becomes a board in the room (the native lab's board: a title, rows, buttons a ray presses),
+  // the reader is stood at each step's place, and the controllers' or hands' rays tap parts and buttons.
+  const boardCanvas = document.createElement('canvas');
+  boardCanvas.width = BOARD_W;
+  boardCanvas.height = BOARD_H;
+  const boardTex = new THREE.CanvasTexture(boardCanvas);
+  boardTex.colorSpace = THREE.SRGBColorSpace;
+  boardTex.anisotropy = 8;
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(0.78, 0.78 * BOARD_H / BOARD_W), new THREE.MeshBasicMaterial({ map: boardTex, transparent: true }));
+  board.visible = false;
+  scene.add(board);
+  let boardHits = [], boardDirty = true, boardNote = null;
+  chart.onDraw = () => { screenTex.needsUpdate = true; boardDirty = true; };
+
+  function standAt(v) {
+    const eye = new THREE.Vector3(...v.eye), look = new THREE.Vector3(...v.look);
+    const fwd = look.clone().sub(eye).setY(0);
+    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
+    fwd.normalize();
+    // stand a comfortable arm's length back from what the step looks at, never closer than the page's camera
+    const dist = Math.max(0.55, Math.min(1.6, eye.clone().setY(0).distanceTo(look.clone().setY(0))));
+    const at = look.clone().setY(0).addScaledVector(fwd, -dist);
+    rig.position.set(at.x, 0, at.z);
+    rig.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0);
+    const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
+    board.position.copy(at).addScaledVector(fwd, 0.75).addScaledVector(left, 0.62).setY(1.32);
+    board.lookAt(at.x, 1.45, at.z);
+  }
+
+  const rays = [];
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
+  dot.renderOrder = 11;
+  dot.visible = false;
+  scene.add(dot);
+  for (let i = 0; i < 2; i++) {
+    const c = renderer.xr.getController(i);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -2.5)]), new THREE.LineBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.7 }));
+    c.add(line);
+    rig.add(c);
+    // Pull the trigger (or pinch) on a button or a part to press it. On a part that a hands-on step wants worked,
+    // keep hold: twist your wrist to turn a tap further, carry a flask over what it is poured into and tip it,
+    // shake a funnel, pull a hose or a stopper away. Letting go anywhere else puts the part back.
+    const start = () => {
+      const ray = controllerRay(c);
+      const hit = boardHit(ray);
+      if (hit) { if (hit.id) press(hit.id); return; }
+      const pick = pickAlong(ray);
+      if (!pick) return;
+      const x = openAction(pick);
+      if (!x || !x.gesture || x.gesture === 'turn') tapped(pick);
+      if (x && x.gesture) grab(c, pick, x);
+    };
+    c.addEventListener('selectstart', start);
+    c.addEventListener('squeezestart', start);
+    c.addEventListener('selectend', () => release(c));
+    c.addEventListener('squeezeend', () => release(c));
+    c.addEventListener('connected', (e) => { c.userData.pad = e.data && e.data.gamepad; });
+    rays.push(c);
+  }
+  // ---- hands on the parts (headset only)
+  const held = new Map();       // controller -> what it is holding
+  const openAction = (pick) => {
+    const a = wf.step.act || {};
+    if (a.kind !== 'do' || wf.running) return null;
+    const rec = wf.rec(wf.step);
+    return a.actions.find((x) => [].concat(x.target).includes(pick) && wf.actionOpen(a, x, rec)) || null;
+  };
+  const buzz = (c, ms = 40) => { try { const h = c.userData.pad && c.userData.pad.hapticActuators; if (h && h[0]) h[0].pulse(0.6, ms); } catch (e) { /* no haptics */ } };
+  const rollOf = (c) => new THREE.Euler().setFromQuaternion(c.getWorldQuaternion(new THREE.Quaternion()), 'ZXY').z;
+  function grab(c, pick, x) {
+    if (held.has(c)) return;
+    const node = pickNodes(pick).find((n) => n.isGroup) || null;      // only a part that is one piece can be carried
+    const h = { pick, x, node, roll: rollOf(c), turned: 0, last: c.getWorldPosition(new THREE.Vector3()), travel: 0, fired: false };
+    if (node && x.gesture !== 'turn') {
+      c.updateMatrixWorld(true);
+      node.updateMatrixWorld(true);
+      h.home = { pos: node.position.clone(), quat: node.quaternion.clone() };
+      h.start = node.getWorldPosition(new THREE.Vector3());
+      h.offset = new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(node.matrixWorld);
+    }
+    held.set(c, h);
+    buzz(c);
+  }
+  function fire(c, h) {
+    if (!openAction(h.pick)) return;
+    h.fired = true;
+    buzz(c, 80);
+    tapped(h.pick, { carried: !!h.home });
+  }
+  function release(c) {
+    const h = held.get(c);
+    if (!h) return;
+    held.delete(c);
+    const g = h.x.gesture;
+    const moved = h.start ? h.node.getWorldPosition(new THREE.Vector3()).distanceTo(h.start) : 0;
+    if (!h.fired && g === 'pull' && moved > 0.08) fire(c, h);
+    if (!h.fired && g === 'carry' && nearTarget(h) < 0.3) fire(c, h);
+    if (!h.fired && g !== 'turn' && h.travel < 0.04) fire(c, h);          // a plain press still counts
+    if (h.home) {
+      // let go: an unused part goes back where it was; after an action the model is put in its true state
+      if (h.fired) { syncScene(false); setMarks(marksFor(wf.step)); } else { h.node.position.copy(h.home.pos); h.node.quaternion.copy(h.home.quat); }
+    }
+  }
+  const nearTarget = (h) => {
+    const t = h.x.over && (pickNodes(h.x.over)[0] || nodes.get(h.x.over));
+    return t ? h.node.getWorldPosition(new THREE.Vector3()).setY(0).distanceTo(t.getWorldPosition(new THREE.Vector3()).setY(0)) : 0;
+  };
+  const gm = new THREE.Matrix4(), gs = new THREE.Vector3();
+  function tickHeld() {
+    for (const [c, h] of held) {
+      const g = h.x.gesture;
+      if (g === 'turn') {
+        // every 35 degrees of twist is another notch, for as long as the step will take one
+        let d = rollOf(c) - h.roll;
+        if (d > Math.PI) d -= 2 * Math.PI;
+        if (d < -Math.PI) d += 2 * Math.PI;
+        if (Math.abs(d) > 35 * DEG) { h.roll = rollOf(c); if (openAction(h.pick)) { buzz(c); tapped(h.pick); } }
+        continue;
+      }
+      if (!h.home || !h.node) continue;
+      gm.multiplyMatrices(c.matrixWorld, h.offset);
+      if (h.node.parent) gm.premultiply(new THREE.Matrix4().copy(h.node.parent.matrixWorld).invert());
+      gm.decompose(h.node.position, h.node.quaternion, gs);
+      const now = c.getWorldPosition(new THREE.Vector3());
+      h.travel += now.distanceTo(h.last);
+      h.last.copy(now);
+      if (g === 'shake' && h.travel > 0.7) { h.travel = 0.05; fire(c, h); }
+      if (g === 'pour' && !h.fired) {
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(h.node.getWorldQuaternion(new THREE.Quaternion()));
+        if (up.y < 0.55 && nearTarget(h) < 0.3) fire(c, h);          // tipped past about 55 degrees, over what it fills
+      }
+    }
+  }
+
+  const m4 = new THREE.Matrix4();
+  function controllerRay(c) {
+    m4.identity().extractRotation(c.matrixWorld);
+    const ray = new THREE.Ray();
+    ray.origin.setFromMatrixPosition(c.matrixWorld);
+    ray.direction.set(0, 0, -1).applyMatrix4(m4);
+    return ray;
+  }
+  function boardHit(ray) {
+    if (!board.visible) return null;
+    raycaster.ray.copy(ray);
+    const h = raycaster.intersectObject(board, false)[0];
+    if (!h) return null;
+    const x = h.uv.x * BOARD_W, y = (1 - h.uv.y) * BOARD_H;
+    const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    return { id: b ? b.id : null, point: h.point };
+  }
+  renderer.xr.addEventListener('sessionstart', () => {
+    // a headset draws everything twice at a high frame rate: the lacquer layer is dropped there, glass keeps its shine
+    for (const [k, m] of matCache) if (m.isMeshPhysicalMaterial && !(MATS[k.split('|')[0]] || {}).glassy) { m.userData.coat = m.clearcoat; m.clearcoat = 0; }
+    sun.castShadow = false;          // a headset draws everything twice already
+    controls.enabled = false;
+    board.visible = true;
+    camera.position.set(0, 0, 0);
+    camera.rotation.set(0, 0, 0);
+    standAt(lab.views[wf.step.view] || Object.values(lab.views)[0]);
+    boardDirty = true;
+  });
+  renderer.xr.addEventListener('sessionend', () => {
+    for (const m of matCache.values()) if (m.userData.coat != null) m.clearcoat = m.userData.coat;
+    envSoon(300);
+    sun.castShadow = true;
+    controls.enabled = true;
+    board.visible = false;
+    dot.visible = false;
+    rig.position.set(0, 0, 0);
+    rig.rotation.set(0, 0, 0);
+    flyTo(wf.step.view || Object.keys(lab.views)[0], true);
+    resize();
+  });
+  if (navigator.xr && navigator.xr.isSessionSupported) {
+    navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
+      if (!ok) return;
+      const b = VRButton.createButton(renderer, { optionalFeatures: ['local-floor', 'hand-tracking'] });
+      b.id = 'vrButton';
+      viewEl.appendChild(b);
+    }).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- the loop
+  function resize() {
+    if (renderer.xr.isPresenting) return;
+    const w = viewEl.clientWidth, h = viewEl.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);   // the stylesheet sizes the canvas; a pixel width here would pin the layout open
+    camera.aspect = w / h;
+    camera.fov = w / h < 1 ? Math.min(72, 2 * Math.atan(Math.tan(25 * DEG) / Math.max(w / h, 0.55)) / DEG) : 50;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(viewEl);
+  resize();
+
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.1);
+    tick(dt);
+    tickAmbient(dt);
+    tickRopes(dt);
+    if (held.size) tickHeld();
+    for (const s of spinning) s.o.rotation[s.prop[1]] += s.rate * dt;
+    if (!renderer.xr.isPresenting) controls.update();
+    else {
+      if (boardDirty) {
+        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote);
+        boardTex.needsUpdate = true;
+        boardDirty = false;
+      }
+      dot.visible = false;
+      for (const c of rays) {
+        const hit = boardHit(controllerRay(c));
+        if (hit) { dot.position.copy(hit.point); dot.visible = true; break; }
+      }
+    }
+    scene.updateMatrixWorld();
+    updateMarks(clock.elapsedTime);
+    renderer.render(scene, camera);
+  });
+
+  buildRopes();
+  enterStep(false);
+  captureEnv();
+  window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo };
+  return window.__lab;
+}

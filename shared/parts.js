@@ -1,0 +1,344 @@
+// Models are plain data: a flat list of named parts (boxes, cylinders, spheres, toruses, groups), each with a parent,
+// a place, a turn and a material name. The three.js page and the Godot app both build the same model from this list
+// (tools/export_labs.mjs writes it to JSON), so nothing here imports an engine.
+//
+// Units are metres, y is up, the reader stands at +z looking toward -z. Turns are degrees, applied X then Y then Z.
+// A cylinder stands along y. A torus lies flat (its axis is y).
+
+// One palette for every lab. The first colours are the board's own (from the native XR lab's ui.gd).
+export const UI = {
+  ink: '#E8ECF4', dim: '#8C95AB', panel: '#10172A', head: '#151C2E', warn: '#E8801A', open: '#C9D1E2',
+  gold: '#42B8FF', btn: '#1B2338', btnHot: '#0F3349', btnOff: '#151C2E', bad: '#E8801A', rule: '#2A3350', action: '#007DB8',
+};
+
+export const MATS = {
+  floor: { color: '#59626b', rough: 0.55, coat: 0.25 },
+  wall: { color: '#c9d1d6', rough: 0.95 },
+  benchTop: { color: '#2c3338', rough: 0.4, coat: 0.5 },
+  cabinet: { color: '#e4e7ea', rough: 0.5, coat: 0.3 },
+  desk: { color: '#b89b74', rough: 0.5, coat: 0.3 },
+  panel: { color: '#eceff1', rough: 0.45, coat: 0.35 },
+  panelGrey: { color: '#aeb6bc', rough: 0.45, coat: 0.3 },
+  inside: { color: '#8f999f', rough: 0.7 },
+  dark: { color: '#262b30', rough: 0.45, coat: 0.35 },
+  black: { color: '#111315', rough: 0.5 },
+  steel: { color: '#b9c0c6', rough: 0.35, metal: 0.8, env: 1.5 },
+  darkSteel: { color: '#5d666e', rough: 0.45, metal: 0.7, env: 1.5 },
+  chrome: { color: '#e6eaee', rough: 0.15, metal: 1.0, env: 1.5 },
+  brass: { color: '#c9a24a', rough: 0.35, metal: 0.9, env: 1.5 },
+  copper: { color: '#c9764a', rough: 0.4, metal: 0.9, env: 1.5 },
+  gold: { color: '#e2c15a', rough: 0.3, metal: 1.0, env: 1.5 },
+  blue: { color: '#1f6fb5', rough: 0.35, coat: 0.6 },
+  navy: { color: '#1d3446', rough: 0.4, coat: 0.5 },
+  teal: { color: '#1d8f8a', rough: 0.5 },
+  orange: { color: '#e08a2c', rough: 0.5 },
+  red: { color: '#c8372d', rough: 0.5 },
+  green: { color: '#2fbf5b', rough: 0.5 },
+  yellow: { color: '#ffc233', rough: 0.5 },
+  white: { color: '#f4f6f7', rough: 0.45, coat: 0.3 },
+  rubber: { color: '#1b1d1f', rough: 0.9 },
+  agate: { color: '#d9d2c4', rough: 0.25 },
+  silicon: { color: '#3b4250', rough: 0.1, metal: 0.9, env: 1.5 },
+  carbon: { color: '#16181a', rough: 0.8 },
+  plastic: { color: '#dfe7ea', rough: 0.4, opacity: 0.75, glassy: true },
+  quartz: { color: '#e8f4fa', rough: 0.05, opacity: 0.45, glassy: true },
+  glass: { color: '#cfe6f2', rough: 0.05, opacity: 0.28, glassy: true },
+  leadGlass: { color: '#b7cbb2', rough: 0.08, opacity: 0.3, glassy: true },
+  ghost: { color: '#dfe7ea', rough: 0.3, opacity: 0.16, glassy: true },
+  vapour: { color: '#ffffff', rough: 1, opacity: 0.32 },
+  frost: { color: '#eef6fb', rough: 1, opacity: 0.72 },
+  violet: { color: '#6a2fb5', rough: 0.2, opacity: 0.82, glassy: true },
+  straw: { color: '#d8cf9a', rough: 0.2, opacity: 0.6, glassy: true },
+  oil: { color: '#c9a13a', rough: 0.2, opacity: 0.75, glassy: true },
+  powder: { color: '#6e5a4a', rough: 1.0 },
+  powderCoarse: { color: '#4f4036', rough: 1.0 },
+  wax: { color: '#8a3b2b', rough: 0.6 },
+  varnish: { color: '#b5651d', rough: 0.3 },
+  tape: { color: '#c98a1a', rough: 0.4, opacity: 0.8 },
+  screen: { color: '#0b1218', rough: 0.4, glow: '#0b1218' },
+  beam: { color: '#ff5a36', glow: '#ff5a36', opacity: 0.75 },
+  ebeam: { color: '#5ad1ff', glow: '#5ad1ff', opacity: 0.7 },
+  lampOff: { color: '#4a4f54', rough: 0.4 },
+  amberLit: { color: '#ffb020', glow: '#ffb020' },
+  redLit: { color: '#ff3b2f', glow: '#ff3b2f' },
+  greenLit: { color: '#39e06b', glow: '#39e06b' },
+  blueLit: { color: '#4aa8ff', glow: '#4aa8ff' },
+  helium: { color: '#7fd0ff', rough: 0.2, opacity: 0.22, glassy: true },
+  coil: { color: '#c9764a', rough: 0.4, metal: 0.6, opacity: 0.4 },
+  shell: { color: '#dfe3e6', rough: 0.5, opacity: 0.4 },
+  whiteLit: { color: '#ffffff', glow: '#fff6e0' },
+  paper: { color: '#f2efe6', rough: 0.95 },
+  card: { color: '#b08d5f', rough: 0.9 },
+  cream: { color: '#e9e2d0', rough: 0.45, coat: 0.4 },
+  aluminium: { color: '#cfd3d6', rough: 0.45, metal: 0.7, env: 1.5 },
+  gunmetal: { color: '#3a4046', rough: 0.4, metal: 0.8, env: 1.5 },
+  nitrile: { color: '#3d6fd1', rough: 0.7 },
+  sharps: { color: '#f2c81e', rough: 0.5 },
+  hose: { color: '#2b62b8', rough: 0.45, coat: 0.3 },
+  hoseRed: { color: '#b8372b', rough: 0.45, coat: 0.3 },
+  cable: { color: '#2a2d31', rough: 0.55, coat: 0.2 },
+  amber: { color: '#7a4a14', rough: 0.15, opacity: 0.72, glassy: true },
+  tank: { color: '#6b6f73', rough: 0.5, metal: 0.5 },
+  tankTop: { color: '#6a4a2b', rough: 0.5, metal: 0.3 },
+  ceramic: { color: '#f4f1ea', rough: 0.2, coat: 0.8 },
+  skirting: { color: '#9aa3a9', rough: 0.8 },
+  key: { color: '#34393e', rough: 0.7 },
+  graphite: { color: '#2b2d30', rough: 0.55, metal: 0.2 },
+  hot: { color: '#ff7a1a', glow: '#ff5a10' },
+  flame: { color: '#7fc8ff', glow: '#5ab0ff', opacity: 0.7 },
+  laser: { color: '#3dff6a', glow: '#3dff6a', opacity: 0.8 },
+  solvent: { color: '#cfe6f2', rough: 0.1, opacity: 0.5, glassy: true },
+  ln2: { color: '#e8f6ff', rough: 0.2, opacity: 0.6, glassy: true },
+  kbr: { color: '#f7f7f2', rough: 0.4 },
+  alu: { color: '#d9dcdf', rough: 0.3, metal: 0.9, env: 1.5 },
+};
+
+// A small collector so a model reads as a list of lines: p.box('id', [w, h, d], { in: 'parent', at: [x, y, z] }).
+export function collector() {
+  const parts = [];
+  const add = (o) => { parts.push(o); return o.id; };
+  return {
+    parts,
+    group: (id, o = {}) => add({ id, shape: 'group', ...o }),
+    box: (id, size, o = {}) => add({ id, shape: 'box', size, ...o }),
+    cyl: (id, r, h, o = {}) => add({ id, shape: 'cyl', r, h, ...o }),
+    sph: (id, r, o = {}) => add({ id, shape: 'sphere', r, ...o }),
+    torus: (id, r, tube, o = {}) => add({ id, shape: 'torus', r, tube, ...o }),
+    // a profile of [radius, height] points turned about y: bowls, bottles, flasks, knobs
+    lathe: (id, profile, o = {}) => add({ id, shape: 'lathe', profile, ...o }),
+    // a box with rounded edges: casings, mice, lids
+    rbox: (id, size, radius, o = {}) => add({ id, shape: 'rbox', size, radius, ...o }),
+    // flat text facing +z: panel legends, stickers, displays. ink and bg are colours; lit makes it a glowing display
+    label: (id, text, size, o = {}) => add({ id, shape: 'label', text, size, ink: '#15191d', ...o }),
+    // a hose or cable that hangs and moves (shared/rope.js). a and b are its ends: { at: [x, y, z], in?: a part the
+    // end rides on, dir?: the way the hose leaves that end }. via: points it is tied to on the way. slack is its
+    // length over the straight distance; stiff (0 to 1) is how hard it is to fold.
+    rope: (id, a, b, o = {}) => add({ id, shape: 'rope', a, b, r: 0.008, mat: 'cable', slack: 1.12, stiff: 0.5, ...o }),
+  };
+}
+
+export const BENCH_Y = 0.92;   // the prep bench's top surface
+export const DESK_Y = 0.755;   // the PC desk's top surface
+export const BENCH_X = -1.75;
+export const DESK_X = 1.62;
+
+// The room every lab shares: floor, two walls, an island prep bench on the left with cupboards and a service spine
+// (sockets, a reagent shelf), and the instrument PC on the right. The monitor's face is the part called 'screen':
+// the page draws the live data on it.
+export function room(p, { benchX = BENCH_X, deskX = DESK_X, deskZ = 0.25 } = {}) {
+  p.box('floor', [9, 0.02, 7], { at: [0, -0.01, 0.6], mat: 'floor' });
+  p.box('wall', [9, 3, 0.05], { at: [0, 1.5, -1.7], mat: 'wall' });
+  p.box('wallLeft', [0.05, 3, 7], { at: [-3.05, 1.5, 0.6], mat: 'wall' });
+  p.box('skirting', [9, 0.1, 0.02], { at: [0, 0.05, -1.665], mat: 'skirting' });
+  p.box('skirtingLeft', [0.02, 0.1, 7], { at: [-3.015, 0.05, 0.6], mat: 'skirting' });
+  for (let i = 0; i < 5; i++) p.box('floorSeam' + i, [9, 0.001, 0.006], { at: [0, 0.0006, -1.2 + i * 1.2], mat: 'skirting' });
+
+  // ---- the prep bench
+  p.group('bench', { at: [benchX, 0, 0.1], pick: 'bench' });
+  p.box('benchPlinth', [1.46, 0.1, 0.6], { in: 'bench', at: [0, 0.05, -0.02], mat: 'dark' });
+  p.box('benchBody', [1.5, 0.76, 0.66], { in: 'bench', at: [0, 0.48, 0], mat: 'cabinet' });
+  p.rbox('benchTop', [1.6, 0.04, 0.76], 0.008, { in: 'bench', at: [0, BENCH_Y - 0.02, 0], mat: 'benchTop' });
+  for (let i = 0; i < 3; i++) {
+    const x = -0.5 + i * 0.5;
+    p.box('benchDrawer' + i, [0.47, 0.14, 0.012], { in: 'bench', at: [x, 0.77, 0.336], mat: 'panel' });
+    p.box('benchDoor' + i, [0.47, 0.54, 0.012], { in: 'bench', at: [x, 0.41, 0.336], mat: 'panel' });
+    p.cyl('benchDrawerPull' + i, 0.006, 0.14, { in: 'bench', at: [x, 0.77, 0.352], rot: [0, 0, 90], mat: 'chrome' });
+    p.cyl('benchDoorPull' + i, 0.006, 0.12, { in: 'bench', at: [x + 0.19, 0.6, 0.352], mat: 'chrome' });
+  }
+  // the service spine along the back edge: sockets below, a shelf above
+  p.box('benchSpine', [1.56, 0.3, 0.05], { in: 'bench', at: [0, BENCH_Y + 0.15, -0.345], mat: 'cabinet' });
+  p.rbox('benchShelf', [1.56, 0.022, 0.17], 0.006, { in: 'bench', at: [0, BENCH_Y + 0.311, -0.29], mat: 'benchTop' });
+  for (const [i, x] of [[0, -0.45], [1, 0.45]]) {
+    p.rbox('socket' + i, [0.15, 0.085, 0.012], 0.004, { in: 'bench', at: [x, BENCH_Y + 0.16, -0.316], mat: 'white' });
+    for (const [j, dx] of [[0, -0.037], [1, 0.037]]) {
+      p.box('socketHoles' + i + j, [0.03, 0.028, 0.002], { in: 'bench', at: [x + dx, BENCH_Y + 0.152, -0.309], mat: 'key' });
+      p.box('socketSwitch' + i + j, [0.012, 0.016, 0.004], { in: 'bench', at: [x + dx, BENCH_Y + 0.19, -0.308], mat: 'cream' });
+    }
+  }
+  // on the shelf: solvent bottles and a box of gloves
+  const sy = BENCH_Y + 0.322;
+  for (const [i, x, cap, text] of [[0, -0.62, 'red', 'IPA'], [1, -0.5, 'blue', 'EtOH'], [2, -0.38, 'dark', 'H₂O']]) {
+    p.lathe('shelfBottle' + i, [[0, 0], [0.04, 0], [0.042, 0.004], [0.042, 0.11], [0.03, 0.135], [0.016, 0.142], [0.016, 0.16]], { in: 'bench', at: [x, sy, -0.29], mat: i === 2 ? 'plastic' : 'amber' });
+    p.cyl('shelfBottleCap' + i, 0.019, 0.022, { in: 'bench', at: [x, sy + 0.166, -0.29], mat: cap });
+    p.label('shelfBottleLabel' + i, text, [0.05, 0.036], { in: 'bench', at: [x, sy + 0.06, -0.2475], bg: '#f2efe6' });
+  }
+  p.rbox('shelfGloves', [0.24, 0.07, 0.12], 0.006, { in: 'bench', at: [0.5, sy + 0.035, -0.29], mat: 'nitrile' });
+  p.label('shelfGlovesLabel', 'NITRILE GLOVES  M', [0.2, 0.04], { in: 'bench', at: [0.5, sy + 0.035, -0.2295], ink: '#ffffff' });
+  p.cyl('shelfRoll', 0.05, 0.2, { in: 'bench', at: [0.1, sy + 0.05, -0.29], rot: [0, 0, 90], mat: 'paper' });
+  p.cyl('shelfRollCore', 0.018, 0.202, { in: 'bench', at: [0.1, sy + 0.05, -0.29], rot: [0, 0, 90], mat: 'card' });
+
+  // ---- the instrument PC
+  p.group('desk', { at: [deskX, 0, deskZ] });
+  p.rbox('deskTop', [1.1, 0.03, 0.62], 0.006, { in: 'desk', at: [0, DESK_Y - 0.015, 0], mat: 'desk' });
+  for (const [i, x, z] of [[0, -0.5, -0.27], [1, 0.5, -0.27], [2, -0.5, 0.27], [3, 0.5, 0.27]]) {
+    p.box('deskLeg' + i, [0.04, DESK_Y - 0.03, 0.04], { in: 'desk', at: [x, (DESK_Y - 0.03) / 2, z], mat: 'darkSteel' });
+  }
+  p.box('deskRail', [0.96, 0.05, 0.02], { in: 'desk', at: [0, DESK_Y - 0.07, -0.27], mat: 'darkSteel' });
+  p.rbox('pcTower', [0.18, 0.4, 0.42], 0.01, { in: 'desk', at: [0.36, 0.2, -0.02], mat: 'dark' });
+  p.box('pcTowerFront', [0.14, 0.3, 0.004], { in: 'desk', at: [0.36, 0.22, 0.192], mat: 'gunmetal' });
+  p.cyl('pcTowerLed', 0.006, 0.004, { in: 'desk', at: [0.36, 0.36, 0.195], rot: [90, 0, 0], mat: 'greenLit' });
+  p.group('pc', { in: 'desk', at: [0, DESK_Y, -0.12], rot: [0, -18, 0], pick: 'pc' });
+  p.rbox('monitorFoot', [0.24, 0.012, 0.18], 0.005, { in: 'pc', at: [0, 0.006, 0], mat: 'dark' });
+  p.box('monitorNeck', [0.05, 0.16, 0.03], { in: 'pc', at: [0, 0.09, -0.03], mat: 'dark' });
+  p.rbox('monitorBack', [0.56, 0.36, 0.03], 0.01, { in: 'pc', at: [0, 0.33, -0.017], mat: 'dark' });
+  p.box('screen', [0.52, 0.325, 0.006], { in: 'pc', at: [0, 0.33, 0.002], mat: 'screen', screen: true });
+  p.cyl('monitorLed', 0.003, 0.002, { in: 'pc', at: [0.25, 0.158, 0.0], rot: [90, 0, 0], mat: 'blueLit' });
+  p.group('keyboard', { in: 'desk', at: [-0.05, DESK_Y, 0.14], rot: [0, -8, 0] });
+  p.rbox('keyboardBody', [0.38, 0.014, 0.13], 0.005, { in: 'keyboard', at: [0, 0.007, 0], mat: 'dark' });
+  for (let r = 0; r < 5; r++) p.box('keyRow' + r, [r === 4 ? 0.2 : 0.35, 0.004, 0.017], { in: 'keyboard', at: [0, 0.016, -0.046 + r * 0.023], mat: 'key' });
+  p.rbox('mouse', [0.055, 0.03, 0.095], 0.013, { in: 'desk', at: [0.26, DESK_Y + 0.013, 0.16], mat: 'dark' });
+  p.box('mouseMat', [0.2, 0.003, 0.18], { in: 'desk', at: [0.27, DESK_Y + 0.0015, 0.16], mat: 'gunmetal' });
+  // the log book every instrument has
+  p.group('logbook', { in: 'desk', at: [0.38, DESK_Y, -0.15], rot: [0, -8, 0], pick: 'logbook' });
+  p.box('logbookCover', [0.2, 0.022, 0.28], { in: 'logbook', at: [0, 0.011, 0], mat: 'navy' });
+  p.box('logbookPages', [0.19, 0.018, 0.27], { in: 'logbook', at: [0.004, 0.011, 0], mat: 'paper' });
+  p.label('logbookLabel', 'LOG BOOK', [0.13, 0.04], { in: 'logbook', at: [0, 0.0225, -0.05], rot: [-90, 0, 0], bg: '#f2efe6' });
+  p.cyl('logbookPen', 0.004, 0.14, { in: 'logbook', at: [0.13, 0.004, 0.02], rot: [90, 0, 12], mat: 'blue' });
+}
+
+export const ROOM_INFO = {
+  bench: { name: 'Prep bench', text: 'Where the sample is prepared and mounted. Keep it clean: what is left on it ends up in the next person\u2019s data.' },
+  logbook: { name: 'Log book', text: 'Every session is written up: who, what sample, what settings, and anything odd. It is how the next user, and the person who looks after the instrument, know what happened.' },
+};
+
+// ---- bench items several labs share. Each takes an id prefix and a place on the bench.
+export function vial(p, id, at, { powder = 'powder', pick = id } = {}) {
+  p.group(id, { at, pick });
+  p.lathe(id + 'Glass', [[0, 0], [0.012, 0], [0.0125, 0.002], [0.0125, 0.036], [0.0095, 0.041], [0.0095, 0.047]], { in: id, mat: 'glass' });
+  p.cyl(id + 'Powder', 0.0108, 0.016, { in: id, at: [0, 0.009, 0], mat: powder });
+  p.cyl(id + 'Cap', 0.0115, 0.011, { in: id, at: [0, 0.0505, 0], mat: 'dark' });
+  p.cyl(id + 'Label', 0.0127, 0.014, { in: id, at: [0, 0.026, 0], mat: 'paper' });
+}
+
+export function washBottle(p, id, at, text, { pick = id } = {}) {
+  p.group(id, { at, pick });
+  p.lathe(id + 'Bottle', [[0, 0], [0.027, 0], [0.029, 0.004], [0.029, 0.08], [0.02, 0.1], [0.013, 0.106], [0.013, 0.116]], { in: id, mat: 'plastic' });
+  p.cyl(id + 'Liquid', 0.0265, 0.05, { in: id, at: [0, 0.027, 0], mat: 'helium' });
+  p.cyl(id + 'Cap', 0.016, 0.016, { in: id, at: [0, 0.122, 0], mat: 'red' });
+  p.cyl(id + 'Spout', 0.0028, 0.035, { in: id, at: [0, 0.146, 0], mat: 'red' });
+  p.cyl(id + 'Nozzle', 0.0028, 0.05, { in: id, at: [0.022, 0.158, 0], rot: [0, 0, -62], mat: 'red' });
+  p.label(id + 'Label', text, [0.04, 0.03], { in: id, at: [0, 0.045, 0.0296], bg: '#f2efe6' });
+}
+
+export function tissueBox(p, id, at, { pick = id } = {}) {
+  p.group(id, { at, pick });
+  p.rbox(id + 'Box', [0.13, 0.07, 0.11], 0.005, { in: id, at: [0, 0.035, 0], mat: 'teal' });
+  p.box(id + 'Slot', [0.07, 0.002, 0.03], { in: id, at: [0, 0.0705, 0], mat: 'key' });
+  p.lathe(id + 'Top', [[0, 0], [0.022, 0.002], [0.016, 0.02], [0.006, 0.034], [0, 0.036]], { in: id, at: [0, 0.07, 0], mat: 'white', seg: 7 });
+  p.label(id + 'Label', 'LINT-FREE WIPES', [0.11, 0.03], { in: id, at: [0, 0.035, 0.0556], ink: '#ffffff' });
+}
+
+export function glovesBox(p, id, at, { pick = id } = {}) {
+  p.group(id, { at, pick });
+  p.rbox(id + 'Box', [0.13, 0.07, 0.24], 0.005, { in: id, at: [0, 0.035, 0], mat: 'nitrile' });
+  p.box(id + 'Slot', [0.06, 0.002, 0.12], { in: id, at: [0, 0.0705, 0], mat: 'key' });
+  p.lathe(id + 'Top', [[0, 0], [0.024, 0.003], [0.018, 0.016], [0.008, 0.024], [0, 0.025]], { in: id, at: [0, 0.07, 0.01], mat: 'nitrile', seg: 6 });
+  p.label(id + 'Label', 'GLOVES', [0.11, 0.035], { in: id, at: [0.0656, 0.035, 0], rot: [0, 90, 0], ink: '#ffffff' });
+}
+
+// a spatula: a flat blade with a spoon at one end. The part called `id` is the blade (the labs animate it).
+export function spatula(p, id, at, rotY, { mat = 'steel', pick = id } = {}) {
+  p.box(id, [0.15, 0.0016, 0.006], { at, rot: [0, rotY, 0], mat, pick });
+  p.lathe(id + 'Spoon', [[0, 0], [0.006, 0.0005], [0.008, 0.002]], { in: id, at: [0.08, -0.0006, 0], mat });
+  p.box(id + 'Flat', [0.022, 0.0012, 0.009], { in: id, at: [-0.08, 0, 0], mat });
+}
+
+// tweezers: two prongs joined at the back
+export function tweezers(p, id, at, rotY, mat, { in: parent, pick } = {}) {
+  p.group(id, { in: parent, at, rot: [0, rotY, 0], ...(pick ? { pick } : {}) });
+  p.box(id + 'A', [0.12, 0.004, 0.0016], { in: id, at: [0, 0.003, 0.004], rot: [0, 3.2, 0], mat });
+  p.box(id + 'B', [0.12, 0.004, 0.0016], { in: id, at: [0, 0.003, -0.004], rot: [0, -3.2, 0], mat });
+  p.box(id + 'Join', [0.012, 0.0045, 0.016], { in: id, at: [-0.06, 0.003, 0], mat });
+}
+
+// an instrument table: a top on four legs with a low shelf. Its top surface is at height h.
+export function table(p, id, at, [w, d], h = 0.9) {
+  p.group(id, { at });
+  p.rbox(id + 'Top', [w, 0.04, d], 0.008, { in: id, at: [0, h - 0.02, 0], mat: 'benchTop' });
+  for (const [i, x, z] of [[0, -1, -1], [1, 1, -1], [2, -1, 1], [3, 1, 1]]) {
+    p.box(id + 'Leg' + i, [0.05, h - 0.04, 0.05], { in: id, at: [x * (w / 2 - 0.05), (h - 0.04) / 2, z * (d / 2 - 0.05)], mat: 'gunmetal' });
+  }
+  p.box(id + 'Shelf', [w - 0.12, 0.02, d - 0.12], { in: id, at: [0, 0.2, 0], mat: 'panelGrey' });
+  p.box(id + 'Rail', [w - 0.1, 0.06, 0.02], { in: id, at: [0, h - 0.08, d / 2 - 0.05], mat: 'gunmetal' });
+}
+
+// a compressed-gas cylinder on its stand, with a two-gauge regulator
+export function gasCylinder(p, id, at, text, { pick = id } = {}) {
+  p.group(id, { at, pick });
+  p.lathe(id + 'Body', [[0, 0], [0.068, 0], [0.072, 0.01], [0.072, 1.08]], { in: id, mat: 'tank' });
+  p.lathe(id + 'Shoulder', [[0.072, 1.08], [0.07, 1.14], [0.056, 1.21], [0.032, 1.26], [0.028, 1.3], [0, 1.3]], { in: id, mat: 'tankTop' });
+  p.cyl(id + 'Valve', 0.016, 0.06, { in: id, at: [0, 1.33, 0], mat: 'brass' });
+  p.torus(id + 'Wheel', 0.03, 0.005, { in: id, at: [0, 1.365, 0], mat: 'red' });
+  p.box(id + 'Regulator', [0.07, 0.045, 0.045], { in: id, at: [0.055, 1.32, 0], mat: 'brass' });
+  for (const [i, x, y] of [[0, 0.04, 1.375], [1, 0.1, 1.345]]) {
+    p.cyl(id + 'Gauge' + i, 0.024, 0.014, { in: id, at: [x, y, 0.025], rot: [90, 0, 0], mat: 'gunmetal' });
+    p.cyl(id + 'GaugeFace' + i, 0.021, 0.002, { in: id, at: [x, y, 0.0325], rot: [90, 0, 0], mat: 'white' });
+    p.box(id + 'GaugeNeedle' + i, [0.002, 0.016, 0.001], { in: id, at: [x + 0.004, y + 0.005, 0.034], rot: [0, 0, -35 + i * 60], mat: 'red' });
+  }
+  p.label(id + 'Legend', text, [0.11, 0.07], { in: id, at: [0, 0.75, 0.0735], bg: '#f4f6f7' });
+  p.box(id + 'Post', [0.04, 0.95, 0.04], { in: id, at: [0, 0.475, -0.1], mat: 'gunmetal' });
+  p.box(id + 'Bracket', [0.24, 0.04, 0.03], { in: id, at: [0, 0.85, -0.09], mat: 'gunmetal' });
+  p.box(id + 'Foot', [0.3, 0.02, 0.3], { in: id, at: [0, 0.01, -0.02], mat: 'gunmetal' });
+  p.torus(id + 'Chain', 0.076, 0.004, { in: id, at: [0, 0.85, 0], mat: 'chrome' });
+}
+
+// a microbalance with its draught shield. The pan is the part called id + 'Pan'.
+export function microbalance(p, id, at, readout, { pick = id } = {}) {
+  p.group(id, { at, pick });
+  p.rbox(id + 'Body', [0.21, 0.07, 0.32], 0.012, { in: id, at: [0, 0.035, 0], mat: 'cream' });
+  p.cyl(id + 'Stem', 0.006, 0.012, { in: id, at: [0, 0.074, -0.05], mat: 'gunmetal' });
+  p.cyl(id + 'Pan', 0.035, 0.003, { in: id, at: [0, 0.0805, -0.05], mat: 'chrome' });
+  p.box(id + 'Shield', [0.18, 0.19, 0.18], { in: id, at: [0, 0.166, -0.05], mat: 'glass' });
+  for (const [i, x, z] of [[0, -0.089, -0.139], [1, 0.089, -0.139], [2, -0.089, 0.039], [3, 0.089, 0.039]]) {
+    p.box(id + 'Post' + i, [0.008, 0.19, 0.008], { in: id, at: [x, 0.166, z], mat: 'aluminium' });
+  }
+  p.rbox(id + 'Roof', [0.192, 0.01, 0.192], 0.004, { in: id, at: [0, 0.265, -0.05], mat: 'cream' });
+  p.rbox(id + 'Display', [0.13, 0.036, 0.006], 0.003, { in: id, at: [0, 0.04, 0.1605], mat: 'screen' });
+  p.label(id + 'Readout', readout, [0.11, 0.026], { in: id, at: [0, 0.04, 0.164], ink: '#9dffb0', bg: '#0b1218', lit: true });
+  for (const [i, x, z] of [[0, -0.08, 0.13], [1, 0.08, 0.13], [2, 0, -0.13]]) p.cyl(id + 'Foot' + i, 0.012, 0.008, { in: id, at: [x, 0.002, z], mat: 'rubber' });
+}
+
+// a line-chart helper for the simulations: n points of f(x) from a to b
+export function sweep(a, b, n, f) {
+  const x = [], y = [];
+  for (let i = 0; i < n; i++) { const v = a + (b - a) * i / (n - 1); x.push(v); y.push(f(v)); }
+  return { x, y };
+}
+
+// The checks a model must pass before either engine builds it.
+export function checkParts(parts) {
+  const errors = [];
+  const ids = new Set();
+  for (const p of parts) {
+    if (!p.id) errors.push('a part has no id');
+    if (ids.has(p.id)) errors.push('two parts are called ' + p.id);
+    ids.add(p.id);
+    if (p.in && !ids.has(p.in)) errors.push(p.id + ' is inside ' + p.in + ', which is not defined before it');
+    if (p.shape !== 'group' && p.shape !== 'label' && !MATS[p.mat]) errors.push(p.id + ' has no known material (' + p.mat + ')');
+    if (p.shape === 'label' && !(p.text && Array.isArray(p.size) && p.size.length === 2)) errors.push(p.id + ' needs text and a size');
+    if (p.shape === 'lathe' && !(Array.isArray(p.profile) && p.profile.length >= 2)) errors.push(p.id + ' needs a profile');
+    if (p.shape === 'rbox' && !(Array.isArray(p.size) && p.size.length === 3 && p.radius > 0)) errors.push(p.id + ' needs a size and a radius');
+    if (p.shape === 'box' && !(Array.isArray(p.size) && p.size.length === 3)) errors.push(p.id + ' needs a size');
+    if ((p.shape === 'cyl') && !(p.r >= 0 && p.h > 0)) errors.push(p.id + ' needs r and h');
+    if (p.shape === 'rope') for (const e of [p.a, p.b]) {
+      if (!(e && Array.isArray(e.at))) errors.push(p.id + ' needs two ends');
+      else if (e.in && !ids.has(e.in)) errors.push(p.id + ' is tied to ' + e.in + ', which is not defined before it');
+    }
+  }
+  return errors;
+}
+
+// A straight tube between two points (in its parent's space), and a run of them through a list of points with a
+// ball at each bend, so that hoses and glass lines visibly meet what they join.
+export function pipe(p, id, a, b, r, mat, o = {}) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], len = Math.hypot(...d) || 1e-6;
+  const u = d.map((v) => v / len), deg = 180 / Math.PI;
+  const rot = [Math.atan2(u[2], u[1]) * deg, 0, -Math.asin(Math.max(-1, Math.min(1, u[0]))) * deg];
+  p.cyl(id, r, len, { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], rot, mat, ...o });
+}
+export function run(p, id, pts, r, mat, o = {}) {
+  for (let i = 0; i < pts.length - 1; i++) {
+    pipe(p, id + 'Seg' + i, pts[i], pts[i + 1], r, mat, o);
+    if (i > 0) p.sph(id + 'Bend' + i, r, { at: pts[i], mat, ...o });
+  }
+}

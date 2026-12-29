@@ -1,0 +1,157 @@
+// The headset's board: the step panel drawn on a canvas that hangs in the room, with buttons a ray can press.
+// The layout follows the native XR lab's Board (app/ui/board.gd): a head with the title, a chip that says where you
+// are, the body, then buttons two to a row. It returns the buttons' rectangles so the page can tell which was hit.
+import { UI } from './parts.js';
+
+export const BOARD_W = 1024;
+export const BOARD_H = 1400;
+const PAD = 36;
+
+export function wrap(ctx, text, maxW) {
+  const lines = [];
+  let line = '';
+  for (const word of String(text).split(/\s+/)) {
+    const next = line ? line + ' ' + word : word;
+    if (line && ctx.measureText(next).width > maxW) { lines.push(line); line = word; }
+    else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+export function drawBoard(ctx, v, chartCanvas, note) {
+  const hits = [];
+  const W = BOARD_W, H = BOARD_H;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(16,23,42,0.97)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = UI.head;
+  ctx.fillRect(0, 0, W, 96);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = UI.ink;
+  ctx.font = '600 38px Figtree, system-ui, sans-serif';
+  ctx.fillText(v.lab, PAD, 50);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = UI.dim;
+  ctx.font = '30px Figtree, system-ui, sans-serif';
+  ctx.fillText(v.total ? `Step ${v.n} of ${v.total}` : `Step ${v.n}`, W - PAD, 50);
+  ctx.textAlign = 'left';
+
+  let y = 124;
+  const navTop = H - 132;
+  const room = () => navTop - 16 - y;
+  const text = (str, size, color, weight = '400', lead = 1.32) => {
+    ctx.font = `${weight} ${size}px Figtree, system-ui, sans-serif`;
+    ctx.fillStyle = color;
+    for (const l of wrap(ctx, str, W - 2 * PAD)) {
+      if (room() < size) return;
+      ctx.fillText(l, PAD, y + size / 2);
+      y += size * lead;
+    }
+  };
+  const button = (id, label, x, w, h, opts = {}) => {
+    ctx.fillStyle = opts.off ? UI.btnOff : opts.on ? UI.btnHot : opts.primary ? UI.action : UI.btn;
+    ctx.fillRect(x, y, w, h);
+    if (opts.on) { ctx.strokeStyle = UI.gold; ctx.lineWidth = 4; ctx.strokeRect(x + 2, y + 2, w - 4, h - 4); }
+    ctx.strokeStyle = UI.rule; ctx.lineWidth = 2; if (!opts.on) ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+    ctx.fillStyle = opts.off ? '#6B7794' : UI.ink;
+    ctx.font = `${opts.weight || '500'} ${opts.size || 30}px Figtree, system-ui, sans-serif`;
+    const lines = wrap(ctx, label, w - 32).slice(0, 2);
+    lines.forEach((l, i) => ctx.fillText(l, x + 16, y + h / 2 + (i - (lines.length - 1) / 2) * (opts.size || 30) * 1.15));
+    if (!opts.off) hits.push({ id, x, y, w, h });
+  };
+
+  if (v.place) {
+    ctx.font = '600 24px Figtree, system-ui, sans-serif';
+    const w = ctx.measureText(v.place).width + 32;
+    ctx.fillStyle = UI.btn;
+    ctx.fillRect(PAD, y, w, 40);
+    ctx.fillStyle = UI.dim;
+    ctx.fillText(v.place, PAD + 16, y + 21);
+    y += 60;
+  }
+  text(v.title, 46, UI.ink, '700', 1.2);
+  y += 8;
+  for (const t of v.text) { text(t, 30, UI.ink); y += 10; }
+  const long = v.options.length > 2 || (v.todo || []).length > 2 || v.fields.length > 3 || v.feedback || chartCanvas;
+  if (v.why && !long) { text('Why: ' + v.why, 26, UI.dim); y += 8; }
+  if (v.watch && !long) { text('Watch out: ' + v.watch, 26, UI.warn); y += 8; }
+
+  if (v.kind === 'tap') {
+    text(v.done ? 'Done' : v.prompt + ' (point and pinch or pull the trigger)', 30, v.done ? UI.open : UI.gold, '600');
+  }
+  if (v.canMode && room() > 80) {
+    button('mode:guided', 'Guided', PAD, (W - 2 * PAD - 12) / 2, 60, { on: !v.practice, size: 26 });
+    button('mode:practice', 'Practice', PAD + (W - 2 * PAD + 12) / 2, (W - 2 * PAD - 12) / 2, 60, { on: v.practice, size: 26 });
+    y += 72;
+  }
+  if (v.canHint && room() > 80) { button('hint', 'Show me this step (a hint)', PAD, W - 2 * PAD, 60, { size: 26 }); y += 72; }
+  if (v.kind === 'do') {
+    text((v.prompt || 'Do it on the model') + (v.todo.length ? ' (work the parts with your hands, or press here)' : ''), 28, UI.gold, '600');
+    y += 6;
+    for (const o of v.todo) {
+      if (room() < 76) break;
+      button(o.id, o.label + (o.many && o.n ? '  ×' + o.n : '') + (o.done ? '  · done' : o.how ? '  · ' + o.how : ''), PAD, W - 2 * PAD, 68, { on: o.done, off: !o.open, size: 26 });
+      y += 76;
+    }
+    if (v.progress) text(v.progress, 26, UI.dim);
+    if (v.canRedo && room() > 70) { button('redo', 'Undo and do this step again', PAD, W - 2 * PAD, 56, { size: 22 }); y += 64; }
+  }
+  if (v.kind === 'choice') {
+    text(v.prompt, 30, UI.gold, '600');
+    y += 6;
+    for (const o of v.options) {
+      if (room() < 84) break;
+      button(o.id, o.label, PAD, W - 2 * PAD, 78, { on: o.chosen, size: 28 });
+      y += 88;
+    }
+  }
+  if (v.kind === 'set') {
+    if (v.prompt) text(v.prompt, 30, UI.gold, '600');
+    for (const f of v.fields) {
+      if (room() < 70) break;
+      ctx.fillStyle = UI.dim;
+      ctx.font = '26px Figtree, system-ui, sans-serif';
+      ctx.fillText(f.label, PAD, y + 32);
+      const x0 = 360;
+      if (f.type === 'number') {
+        button(`f:${f.key}:-1`, '−', x0, 90, 64, { size: 40 });
+        ctx.fillStyle = UI.ink;
+        ctx.font = '600 30px Figtree, system-ui, sans-serif';
+        ctx.fillText(f.value, x0 + 110, y + 32);
+        button(`f:${f.key}:1`, '+', W - PAD - 90, 90, 64, { size: 40 });
+      } else {
+        const w = (W - PAD - x0 - (f.options.length - 1) * 8) / f.options.length;
+        f.options.forEach((o, i) => button(o.id, o.label, x0 + i * (w + 8), w, 64, { on: o.chosen, size: 22 }));
+      }
+      y += 74;
+    }
+  }
+  if (v.note) { y += 4; text(v.note, 24, UI.dim); }
+  if (v.kind === 'run') { y += 6; button('run', v.runLabel, PAD, W - 2 * PAD, 84, { primary: true, off: v.running, weight: '700', size: 34 }); y += 96; }
+  if (chartCanvas && room() > 220) {
+    const h = Math.min(room() - (v.feedback ? Math.min(v.feedback.length, 8) * 40 + 50 : 0), (W - 2 * PAD) * chartCanvas.height / chartCanvas.width);
+    if (h > 160) {
+      const w = h * chartCanvas.width / chartCanvas.height;
+      ctx.drawImage(chartCanvas, (W - w) / 2, y, w, h);
+      y += h + 14;
+    }
+  }
+  if (v.feedback) {
+    text(v.score, 30, UI.gold, '700');
+    for (const f of v.feedback) text((f.ok ? '' : '◆ ') + f.title, 26, f.ok ? UI.open : UI.bad, '500', 1.45);
+  }
+  if (note && room() > 90) {
+    y += 8;
+    text(note.title, 26, UI.gold, '700');
+    if (note.text) text(note.text, 24, UI.dim);
+  }
+
+  y = navTop;
+  const bw = (W - 3 * PAD) / 2;
+  button('back', 'Back', PAD, bw, 92, { off: !v.canBack, size: 34 });
+  if (v.last) button('restart', 'Start again', 2 * PAD + bw, bw, 92, { primary: true, size: 34 });
+  else button('next', 'Next', 2 * PAD + bw, bw, 92, { primary: true, off: !v.canNext, weight: '700', size: 34 });
+  return hits;
+}

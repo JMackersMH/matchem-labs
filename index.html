@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VR MatChem · instrument labs</title>
+<meta name="claude:search" content="Ten interactive 3D labs for materials chemistry: powder X-ray diffraction, SQUID magnetometry, scanning electron microscopy, infrared and Raman spectroscopy, DSC, spark plasma sintering, a Schlenk line, a rotary evaporator and a work-up bench. You prepare a sample step by step, load it, set up and run a simulated measurement, then see what each choice did to the data. A page with a 3D model you can orbit and tap beside a step panel; a training simulator or virtual lab.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<script>try{var t=localStorage.getItem('vd-theme')}catch(e){}document.documentElement.dataset.theme=(t==='dark'||t==='light')?t:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
+<link rel="stylesheet" href="shared/lab.css">
+</head>
+<body>
+<div id="app" hidden></div>
+<div class="home-page" id="home">
+<header id="top"><span class="name">VR MatChem</span><span class="count">Instrument and bench labs</span></header>
+<main>
+  <h1>Instrument labs for materials chemistry</h1>
+  <p class="lede">Rehearse a measurement, or a piece of bench technique, before you book the instrument: prepare the sample, load it, set it up and measure, on a model you can walk round. Each lab ends by showing what your choices did to the data.</p>
+  <p class="lede" id="trouble" hidden>That lab could not be loaded: the 3D library (three.js) did not arrive. Check the connection and try again.</p>
+  <div class="cards">
+    <a class="card" href="#pxrd">
+      <span class="label">Powder X-ray diffraction</span>
+      <h2>Malvern Panalytical Empyrean</h2>
+      <p>Flat-plate holders and slides, or a capillary. Grinding, loading, height, absorption, then a scan whose pattern shows every shortcut.</p>
+      <span class="go">Open the PXRD lab </span>
+    </a>
+    <a class="card" href="#squid">
+      <span class="label">SQUID magnetometry</span>
+      <h2>Quantum Design MPMS3</h2>
+      <p>A powder capsule or a piece on a quartz paddle. Weighing, mounting at 66&nbsp;mm, loading, purging, centring, then M(T) or M(H).</p>
+      <span class="go">Open the SQUID lab </span>
+    </a>
+    <a class="card" href="#sem">
+      <span class="label">Scanning electron microscopy</span>
+      <h2>Hitachi S-4800</h2>
+      <p>Powder or a solid piece on a stub. Coating, the height gauge, the airlock, beam conditions, then focus and stigmate a live image.</p>
+      <span class="go">Open the SEM lab </span>
+    </a>
+    <a class="card" href="#ir">
+      <span class="label">Infrared spectroscopy</span>
+      <h2>Bruker ALPHA II FT-IR</h2>
+      <p>Diamond ATR, or a pressed KBr pellet. Cleaning, the background, contact pressure, grinding and pressing, then a spectrum.</p>
+      <span class="go">Open the IR lab </span>
+    </a>
+    <a class="card" href="#dsc">
+      <span class="label">Differential scanning calorimetry</span>
+      <h2>TA Instruments Discovery DSC</h2>
+      <p>Weighing a few milligrams into a Tzero pan, sealing it, the reference pan, purge gas and heating rate, then a heat-flow curve.</p>
+      <span class="go">Open the DSC lab </span>
+    </a>
+    <a class="card" href="#sps">
+      <span class="label">Spark plasma sintering</span>
+      <h2>FCT HP D-type furnace</h2>
+      <p>Lining and filling a graphite die, building the stack, the pyrometer, vacuum, then a programme of temperature and force.</p>
+      <span class="go">Open the SPS lab </span>
+    </a>
+    <a class="card" href="#raman">
+      <span class="label">Raman microscopy</span>
+      <h2>Renishaw inVia</h2>
+      <p>A flat sample on a slide, the silicon check, objectives and focus, laser wavelength and power, then a spectrum (or a burnt sample).</p>
+      <span class="go">Open the Raman lab </span>
+    </a>
+    <a class="card" href="#schlenk">
+      <span class="label">Bench technique</span>
+      <h2>Schlenk line</h2>
+      <p>Starting the line and the cold trap safely, then one of six jobs: a reaction under nitrogen, cannula transfer, sealing a quartz ampoule, freeze&ndash;pump&ndash;thaw, removing solvent under vacuum, or adding a solid under counterflow.</p>
+      <span class="go">Open the Schlenk line lab </span>
+    </a>
+    <a class="card" href="#rotavap">
+      <span class="label">Bench technique</span>
+      <h2>Rotary evaporator</h2>
+      <p>Bump trap, clip, coolant, then bath, pressure and rotation for ethyl acetate, water or dichloromethane, and stopping in the right order.</p>
+      <span class="go">Open the rotary evaporator lab </span>
+    </a>
+    <a class="card" href="#workup">
+      <span class="label">Bench technique</span>
+      <h2>Work-up bench</h2>
+      <p>Liquid&ndash;liquid extraction in a separating funnel, vacuum filtration on a B&uuml;chner funnel, and recrystallisation.</p>
+      <span class="go">Open the work-up lab </span>
+    </a>
+  </div>
+</main>
+<footer>Works on a phone, a computer and, served over https, in a headset browser (Enter VR appears when a headset is present). These are teaching simulations: the data are generated, and your facility&rsquo;s training, procedures and local rules always come first.</footer>
+</div>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
+<script type="module">
+// One page for every lab: a card sets the address to #pxrd, #squid and so on, and that lab is loaded here.
+// (Each lab also has a page of its own, pxrd/index.html and so on, for a direct link.)
+const labs = { pxrd: () => import('./pxrd/lab.js'), squid: () => import('./squid/lab.js'), sem: () => import('./sem/lab.js'),
+  ir: () => import('./ir/lab.js'), dsc: () => import('./dsc/lab.js'), sps: () => import('./sps/lab.js'), raman: () => import('./raman/lab.js'), schlenk: () => import('./schlenk/lab.js'),
+  rotavap: () => import('./rotavap/lab.js'), workup: () => import('./workup/lab.js') };
+let open = '';
+async function route() {
+  const id = location.hash.slice(1);
+  if (id === open) return;
+  if (open) { location.reload(); return; }          // leaving a lab: start clean
+  if (!labs[id]) return;
+  open = id;
+  document.getElementById('home').hidden = true;
+  document.getElementById('app').hidden = false;
+  try {
+    const [{ startLab }, { lab }] = await Promise.all([import('./shared/app.js'), labs[id]()]);
+    startLab(lab, { home: '#' });
+  } catch (err) {
+    // usually three.js failing to load (offline, or a network that blocks it): say so instead of a blank page
+    document.getElementById('app').hidden = true;
+    document.getElementById('home').hidden = false;
+    document.getElementById('trouble').hidden = false;
+    open = '';
+    history.replaceState(null, '', '#');
+    console.error(err);
+  }
+}
+addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>
