@@ -10,7 +10,7 @@ import { MATS, UI, checkParts } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -541,8 +541,25 @@ export function startLab(lab, opts = {}) {
   marker.visible = false;
   scene.add(marker);
   let marked = [];          // pick ids the arrow cycles over
+  // in a headset, what a controller is aimed at lights up a little before you press or grab it
+  const hovered = [], hoverMats = new Map();
+  let hoverKey = '';
+  function clearHover() { for (const [m, own] of hovered) m.material = own; hovered.length = 0; hoverKey = ''; }
+  function setHover(picks) {
+    const key = picks.join('|');
+    if (key === hoverKey) return;
+    clearHover();
+    hoverKey = key;
+    for (const pick of picks) for (const n of pickNodes(pick)) n.traverse((m) => {
+      if (!m.isMesh || !m.material.isMeshStandardMaterial || m.material.map || glowing.some((g) => g[0] === m)) return;
+      if (!hoverMats.has(m.material)) { const g = m.material.clone(); g.emissive = new THREE.Color('#0b6a9c'); g.emissiveIntensity = 0.55; hoverMats.set(m.material, g); }
+      hovered.push([m, m.material]);
+      m.material = hoverMats.get(m.material);
+    });
+  }
   const glowing = [];       // [mesh, its own material]
   function setMarks(picks) {
+    clearHover();
     for (const [m, own] of glowing) m.material = own;
     glowing.length = 0;
     marked = [].concat(picks || []);
@@ -725,6 +742,20 @@ export function startLab(lab, opts = {}) {
     }
     if (id === 'board:wrist') { if (wrist) boardHere(); else boardToWrist(); boardPlaced = true; return; }
     if (id === 'board:here') { boardHere(); boardPlaced = true; return; }
+    if (id.startsWith('xr:')) {
+      const [, what, key, val] = id.split(':');
+      if (what === 'settings') settings = !settings;
+      if (what === 'set') {
+        opt[key] = key === 'blink' || key === 'sound' || key === 'seated' ? val === '1' : val;
+        if (key === 'seated') rig.position.y = floorY();
+        if (key === 'hand') { if (wrist) boardToWrist(); else boardHere(); }
+      }
+      if (what === 'height') { opt.height = Math.max(-0.3, Math.min(0.6, +(opt.height + 0.1 * +key).toFixed(2))); rig.position.y = floorY(); }
+      if (what === 'go') { settings = false; blink(() => { stoodAt = null; boardPlaced = false; standAt(lab.views[key], key); }); }
+      saveOpt();
+      boardDirty = true;
+      return;
+    }
     const ev = wf.press(id, performance.now() / 1000);
     if (ev.type === 'step') enterStep(true);
     else if (ev.type === 'action') afterAction(ev);
@@ -842,11 +873,64 @@ export function startLab(lab, opts = {}) {
   boardTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const BOARD_M = 0.62;          // its width in the room, metres
   // drawn after everything else and over it: a board pushed into a cabinet is still whole and readable
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_M, BOARD_M * BOARD_H / BOARD_W), new THREE.MeshBasicMaterial({ map: boardTex, depthTest: false, depthWrite: false, toneMapped: false }));
-  board.renderOrder = 10;
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_M, BOARD_M * BOARD_H / BOARD_W), new THREE.MeshBasicMaterial({ map: boardTex, depthTest: false, depthWrite: false, toneMapped: false, transparent: true }));
+  board.renderOrder = 999;      // the very last thing drawn: glass, walls and cabinets never cover it
   board.visible = false;
   rig.add(board);                // it belongs to the reader's floor, so it comes along on a teleport
-  let boardHits = [], boardDirty = true, boardNote = null, boardPlaced = false, wrist = false, stoodAt = null;
+  let boardHits = [], boardDirty = true, boardNote = null, boardPlaced = false, wrist = false, stoodAt = null, settings = false;
+  // ---- the headset kit: comfort and convenience, on for the labs that ask for it (lab.xrKit) while it is tried out
+  const kit = !!lab.xrKit;
+  const opt = { move: 'teleport', turn: 'snap', blink: true, seated: false, height: 0, hand: 'right', sound: true };
+  try { Object.assign(opt, JSON.parse(localStorage.getItem('vd-xr') || '{}')); } catch (e) { /* no storage here */ }
+  const saveOpt = () => { try { localStorage.setItem('vd-xr', JSON.stringify(opt)); } catch (e) { /* no storage here */ } };
+  const floorY = () => (kit ? opt.height + (opt.seated ? 0.4 : 0) : 0);
+  const stations = [[['hood', 'machine', 'overview'].find((v) => lab.views[v]), 'Instrument'], ['bench', 'Bench'], ['pc', 'PC']].filter(([v]) => v && lab.views[v]);
+  const boardSide = () => (kit && opt.hand === 'left' ? -1 : 1);     // the board keeps to the side of the hand you do not work with
+  // a blink of black over a jump or a turn
+  const shade = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 14), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+  shade.renderOrder = 2000;
+  shade.visible = false;
+  camera.add(shade);
+  function blink(fn, secs = 0.09) {
+    if (!kit || !opt.blink || !renderer.xr.isPresenting) { fn(); return; }
+    shade.visible = true;
+    tween(secs, (k) => { shade.material.opacity = k; }, () => {
+      fn();
+      tween(secs * 1.5, (k) => { shade.material.opacity = 1 - k; }, () => { shade.visible = false; });
+    });
+  }
+  // while walking, the edge of the view is darkened: less of the world slides past the corner of the eye
+  const tunnel = new THREE.Mesh(new THREE.RingGeometry(0.17, 1.5, 40), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+  tunnel.position.z = -0.3;
+  tunnel.renderOrder = 1999;
+  tunnel.visible = false;
+  camera.add(tunnel);
+  // sounds, made on the spot: a click, a grab, a let-go, a done, a jump
+  let audio = null;
+  function sfx(kind) {
+    if (!kit || !opt.sound || !renderer.xr.isPresenting) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const t = audio.currentTime, g = audio.createGain();
+      g.connect(audio.destination);
+      const tone = (type, f0, f1, secs, vol, at = 0) => {
+        const o = audio.createOscillator(), e = audio.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f0, t + at);
+        o.frequency.exponentialRampToValueAtTime(f1, t + at + secs);
+        e.gain.setValueAtTime(vol, t + at);
+        e.gain.exponentialRampToValueAtTime(0.0001, t + at + secs);
+        o.connect(e); e.connect(g);
+        o.start(t + at); o.stop(t + at + secs + 0.02);
+      };
+      if (kind === 'click') tone('triangle', 1100, 700, 0.05, 0.12);
+      if (kind === 'grab') tone('sine', 260, 150, 0.09, 0.3);
+      if (kind === 'drop') tone('sine', 170, 110, 0.08, 0.22);
+      if (kind === 'notch') tone('square', 520, 480, 0.025, 0.05);
+      if (kind === 'done') { tone('sine', 660, 660, 0.09, 0.16); tone('sine', 990, 990, 0.14, 0.16, 0.08); }
+      if (kind === 'jump') { tone('sine', 520, 180, 0.16, 0.14); tone('triangle', 240, 90, 0.18, 0.08); }
+    } catch (e) { /* no sound on this browser */ }
+  }
   chart.onDraw = () => { screenTex.needsUpdate = true; boardDirty = true; };
 
   const headPos = () => camera.getWorldPosition(new THREE.Vector3());
@@ -854,17 +938,32 @@ export function startLab(lab, opts = {}) {
   // in front of the reader and to their left, below eye level, turned to face them
   function boardHere() {
     const at = headPos(), fwd = headFwd(), left = new THREE.Vector3(fwd.z, 0, -fwd.x);
-    const p = at.clone().addScaledVector(fwd, 0.62).addScaledVector(left, 0.5).setY(Math.max(0.95, at.y - 0.3));
+    // a panel you point at belongs about a metre away: nearer than that and people reach for it instead
+    const p = at.clone().addScaledVector(fwd, kit ? 1.0 : 0.62).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide()).setY(Math.max(0.95, at.y - 0.3));
     rig.updateMatrixWorld(true);
     if (board.parent !== rig) rig.add(board);
-    board.scale.setScalar(1);
+    board.scale.setScalar(kit ? 1.25 : 1);
     board.position.copy(rig.worldToLocal(p.clone()));
     board.lookAt(at.x, at.y - 0.05, at.z);
     wrist = false;
     boardDirty = true;
+    boardInRoom();
+  }
+  // the board is never left inside a wall, under the floor or above the ceiling
+  function boardInRoom() {
+    if (wrist || board.parent !== rig) return;
+    rig.updateMatrixWorld(true);
+    const p = board.getWorldPosition(new THREE.Vector3());
+    const q = p.clone();
+    q.x = Math.min(4.35, Math.max(-2.9, q.x)); q.z = Math.min(3.95, Math.max(-1.55, q.z)); q.y = Math.min(2.4, Math.max(0.75, q.y));
+    if (q.distanceToSquared(p) < 1e-6) return;
+    board.position.copy(rig.worldToLocal(q.clone()));
+    const h = headPos();
+    board.lookAt(h.x, h.y - 0.05, h.z);
   }
   function boardToWrist() {
-    const c = rays.find((r) => r.userData.hand === 'left') || rays[0];
+    const off = kit && opt.hand === 'left' ? 'right' : 'left';
+    const c = rays.find((r) => r.userData.hand === off) || rays[0];
     c.add(board);
     board.scale.setScalar(0.5);
     board.position.set(0.02, 0.16, -0.06);
@@ -882,16 +981,18 @@ export function startLab(lab, opts = {}) {
     // stand a comfortable arm's length back from what the step looks at, never closer than the page's camera
     const dist = Math.max(0.55, Math.min(1.6, eye.clone().setY(0).distanceTo(look.clone().setY(0))));
     const at = look.clone().setY(0).addScaledVector(fwd, -dist);
-    rig.position.set(at.x, 0, at.z);
+    rig.position.set(at.x, floorY(), at.z);
     rig.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0);
     rig.updateMatrixWorld(true);
     if (!boardPlaced && !wrist) {
       // until the reader has put it somewhere themselves: to the left of the place, at reading height
       const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
-      const p = at.clone().addScaledVector(fwd, 0.62).addScaledVector(left, 0.5).setY(1.25);
+      const p = at.clone().addScaledVector(fwd, kit ? 1.0 : 0.62).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide()).setY(1.25 + floorY());
+      board.scale.setScalar(kit ? 1.25 : 1);
       board.position.copy(rig.worldToLocal(p.clone()));
-      board.lookAt(at.x, 1.5, at.z);
+      board.lookAt(at.x, 1.5 + floorY(), at.z);
     }
+    boardInRoom();
   }
 
   const rays = [];
@@ -910,6 +1011,10 @@ export function startLab(lab, opts = {}) {
   landRing.renderOrder = 9;
   landRing.visible = false;
   scene.add(landRing);
+  const landArrow = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.2, 3), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
+  landArrow.renderOrder = 9;
+  landArrow.visible = false;
+  scene.add(landArrow);
   const WALK = { x: [-2.85, 4.3], z: [-1.45, 3.9] };       // the room's floor, a step in from its walls
   const DOWNWARD = new THREE.Vector3(0, -1, 0);
   // a spot is free when nothing stands on it: a bench, a cabinet and a cylinder are not floor
@@ -932,33 +1037,94 @@ export function startLab(lab, opts = {}) {
     landRing.visible = !!a.land;
     if (a.land) { landRing.position.set(a.land[0], 0.01, a.land[2]); landRing.material.color.set(ok ? UI.gold : UI.bad); }
     c.userData.land = ok ? a.land : null;
+    // which way you will face: the stick is a compass needle on the landing spot
+    const pad = c.userData.pad, d = ray.direction;
+    c.userData.turn = kit && pad && pad.axes ? facingTurn(yawOf(d.x, d.z), pad.axes[2], pad.axes[3], yawOf(headFwd().x, headFwd().z)) : 0;
+    landArrow.visible = ok && c.userData.turn !== 0;
+    if (landArrow.visible) {
+      const yaw = yawOf(headFwd().x, headFwd().z) + c.userData.turn;
+      landArrow.position.set(a.land[0] - Math.sin(yaw) * 0.3, 0.02, a.land[2] - Math.cos(yaw) * 0.3);
+      landArrow.rotation.set(-Math.PI / 2, 0, yaw, 'YXZ');
+      landArrow.rotation.y = yaw;
+    }
   }
-  function teleport(land) {
+  function teleport(land, turn = 0) {
     const h = headPos();
     rig.position.fromArray(rigAfterTeleport(rig.position.toArray(), h.toArray(), land));
     stoodAt = '(walked)';
+    if (turn) { rig.updateMatrixWorld(true); snapTurn(turn); }
+    boardInRoom();
   }
   function snapTurn(turn) {
     const r = rigAfterTurn(rig.position.toArray(), rig.rotation.y, headPos().toArray(), turn);
     rig.position.fromArray(r.at);
     rig.rotation.y = r.yaw;
+    boardInRoom();
   }
-  // the thumbstick: forward to aim and let go to jump, left or right for a turn of 30 degrees
-  function tickSticks() {
-    let aiming = false;
+  // The thumbsticks. Forward aims a jump and letting go makes it (turn the stick while aiming to choose which way
+  // you will face); left or right turns you, in steps of 30 degrees or smoothly. With walking chosen, the stick of
+  // the hand you do not work with glides you about instead. Y or B hides and shows the board; X or A brings it.
+  function tickSticks(dt = 1 / 72) {
+    let aiming = false, gliding = 0;
     for (const c of rays) {
       const pad = c.userData.pad;
-      if (!pad || !pad.axes || pad.axes.length < 4 || held.has(c)) { c.userData.aim = false; continue; }
-      const sx = pad.axes[2], sy = pad.axes[3];
-      if (sy < -0.6 && !aiming) { c.userData.aim = true; aiming = true; aimTeleport(c); continue; }
-      if (c.userData.aim && sy > -0.3) {
+      if (!pad || !pad.axes || pad.axes.length < 4) { c.userData.aim = false; continue; }
+      if (kit && pad.buttons) {
+        const hide = !!(pad.buttons[5] && pad.buttons[5].pressed), bring = !!(pad.buttons[4] && pad.buttons[4].pressed);
+        if (hide && !c.userData.wasHide) { board.visible = !board.visible; sfx('click'); }
+        if (bring && !c.userData.wasBring) { board.visible = true; boardHere(); boardPlaced = true; sfx('click'); }
+        c.userData.wasHide = hide; c.userData.wasBring = bring;
+      }
+      if (held.has(c)) { c.userData.aim = false; continue; }
+      const sx = pad.axes[2], sy = pad.axes[3], push = Math.hypot(sx, sy);
+      const walks = kit && opt.move === 'smooth' && c.userData.hand === (opt.hand === 'left' ? 'right' : 'left');
+      if (walks) {
+        if (push > 0.15) {
+          const f = headFwd(), h = headPos();
+          const [dx, dz] = stride(h.toArray(), [f.x, 0, f.z], sx, sy, dt, WALK);
+          rig.position.x += dx; rig.position.z += dz;
+          stoodAt = '(walked)';
+          gliding = Math.max(gliding, Math.min(1, push));
+        }
+        continue;
+      }
+      if (!c.userData.aim && sy < -0.6 && !aiming) c.userData.aim = true;
+      if (c.userData.aim) {
+        if (push > (kit ? 0.3 : 0) && (kit || sy <= -0.3)) { aiming = true; aimTeleport(c); continue; }
         c.userData.aim = false;
-        if (c.userData.land) { teleport(c.userData.land); buzz(c); }
-      } else if (c.userData.aim) { aiming = true; aimTeleport(c); continue; }
-      if (Math.abs(sx) > 0.7 && !c.userData.turned) { c.userData.turned = true; snapTurn(sx > 0 ? -30 * DEG : 30 * DEG); }
+        const land = c.userData.land, turn = c.userData.turn || 0;
+        if (land) { sfx('jump'); buzz(c); blink(() => teleport(land, turn)); }
+        continue;
+      }
+      if (kit && opt.turn === 'smooth') {
+        if (Math.abs(sx) > 0.2) { rig.updateMatrixWorld(true); snapTurn(-sx * 1.6 * dt); gliding = Math.max(gliding, Math.abs(sx) * 0.8); }
+        continue;
+      }
+      if (Math.abs(sx) > 0.7 && !c.userData.turned) { c.userData.turned = true; const t = sx > 0 ? -30 * DEG : 30 * DEG; blink(() => snapTurn(t), 0.05); }
       if (Math.abs(sx) < 0.3) c.userData.turned = false;
     }
-    if (!aiming) { arcLine.visible = false; landRing.visible = false; }
+    if (!aiming) { arcLine.visible = false; landRing.visible = false; landArrow.visible = false; }
+    tunnel.visible = gliding > 0 || tunnel.material.opacity > 0.02;
+    tunnel.material.opacity += ((gliding > 0 ? 0.85 : 0) - tunnel.material.opacity) * Math.min(1, dt * 8);
+    if (kit) tickPoke();
+  }
+  // a fingertip (the front of a controller) pushed through a button on the board presses it
+  const pokeV = new THREE.Vector3();
+  function tickPoke() {
+    if (!board.visible) return;
+    const hM = BOARD_M * BOARD_H / BOARD_W;
+    for (const c of rays) {
+      const ray = controllerRay(c);
+      board.updateMatrixWorld(true);
+      board.worldToLocal(pokeV.copy(ray.origin).addScaledVector(ray.direction, 0.03));
+      const z = pokeV.z * board.scale.x, u = pokeV.x / BOARD_M + 0.5, v = 0.5 - pokeV.y / hM;
+      const before = c.userData.pokeZ;
+      c.userData.pokeZ = z;
+      if (before == null || held.has(c) || !poked(before, z, u, v)) continue;
+      const x = u * BOARD_W, y = v * BOARD_H;
+      const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+      if (b) { buzz(c, 30); sfx('click'); press(b.id); }
+    }
   }
 
   for (let i = 0; i < 2; i++) {
@@ -966,6 +1132,25 @@ export function startLab(lab, opts = {}) {
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -2.5)]), new THREE.LineBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.7 }));
     c.add(line);
     rig.add(c);
+    if (kit) {
+      // a plain controller in the hand: a handle, a ring, a trigger and a grip button that move when pressed
+      const grip = renderer.xr.getControllerGrip(i);
+      const dark = new THREE.MeshStandardMaterial({ color: '#2b3038', roughness: 0.55 }), pale = new THREE.MeshStandardMaterial({ color: '#c9d1e2', roughness: 0.5 });
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.019, 0.075, 6, 14), dark);
+      body.position.set(0, -0.03, 0.035); body.rotation.x = 1.05;
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.023, 0.03, 20), dark);
+      head.position.set(0, 0.004, -0.012); head.rotation.x = 0.35;
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.014, 12), pale);
+      stick.position.set(0, 0.024, -0.008); stick.rotation.x = 0.35;
+      const trig = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.022, 0.03), pale);
+      trig.position.set(0, -0.012, -0.04);
+      const squeeze = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.03, 0.02), pale);
+      squeeze.position.set(0.02, -0.03, 0.02);
+      grip.add(body, head, stick, trig, squeeze);
+      grip.traverse((o) => { o.castShadow = false; });
+      rig.add(grip);
+      c.userData.model = { grip, trig, squeeze };
+    }
     Object.assign(c.userData, { trigger: false, grip: false, hand: '', isHand: false, pad: null, tap: null });
     const what = () => intent({ trigger: c.userData.trigger, grip: c.userData.grip, hand: c.userData.isHand });
     // a button going down: on the board first (its bar moves it, its buttons press), then on the parts
@@ -976,7 +1161,7 @@ export function startLab(lab, opts = {}) {
       const hit = boardHit(ray);
       if (hit) {
         if (hit.bar && !hit.id && !wrist) dragBoard(c);
-        else if (hit.id && which === 'trigger') press(hit.id);
+        else if (hit.id && which === 'trigger') { sfx('click'); press(hit.id); }
         return;
       }
       const w = what();
@@ -988,7 +1173,7 @@ export function startLab(lab, opts = {}) {
       c.userData[which] = false;
       const h = held.get(c);
       if (h) { release(c); c.userData.tap = null; return; }
-      if (which === 'trigger' && c.userData.tap) { const pick = c.userData.tap; c.userData.tap = null; if (!c.userData.grip) tapped(pick); }
+      if (which === 'trigger' && c.userData.tap) { const pick = c.userData.tap; c.userData.tap = null; if (!c.userData.grip) { sfx('click'); tapped(pick); } }
     };
     c.addEventListener('selectstart', () => btnDown('trigger'));
     c.addEventListener('squeezestart', () => btnDown('grip'));
@@ -999,6 +1184,7 @@ export function startLab(lab, opts = {}) {
       c.userData.pad = src.gamepad || null;
       c.userData.hand = src.handedness || '';
       c.userData.isHand = !!src.hand;
+      if (c.userData.model) c.userData.model.grip.visible = !src.hand;
       line.visible = src.targetRayMode !== 'gaze';
     });
     c.addEventListener('disconnected', () => { release(c); Object.assign(c.userData, { trigger: false, grip: false, pad: null, tap: null, aim: false }); });
@@ -1023,6 +1209,7 @@ export function startLab(lab, opts = {}) {
   function hold(c, h) {
     held.set(c, { roll: rollOf(c), last: c.getWorldPosition(new THREE.Vector3()), travel: 0, fired: false, ...h });
     buzz(c);
+    sfx(h.kind === 'turn' ? 'notch' : 'grab');
   }
   // grip alone: something that turns. Each 35 degrees of twist is another notch, for as long as the step takes one
   function turnAlong(c) {
@@ -1047,6 +1234,16 @@ export function startLab(lab, opts = {}) {
       home: { pos: node.position.clone(), quat: node.quaternion.clone() },
       start: node.getWorldPosition(new THREE.Vector3()),
       offset: new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(node.matrixWorld) });
+    // something out of reach comes to the hand
+    const h = held.get(c);
+    if (kit && h && h.kind === 'part' && h.start.distanceTo(c.getWorldPosition(new THREE.Vector3())) > 0.3) {
+      const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+      h.offset.decompose(p, q, sc);
+      // its own origin is rarely its middle: bring the middle of it to just in front of the hand
+      const mid = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3()).sub(h.start);
+      const want = new THREE.Vector3(0, -0.02, -0.16).sub(mid.applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion()).invert()));
+      h.pull = { t: 0, from: p, to: want, q, sc };
+    }
   }
   function dragBoard(c) {
     c.updateMatrixWorld(true);
@@ -1058,14 +1255,16 @@ export function startLab(lab, opts = {}) {
     if (!h.x || !openAction(h.pick)) return;
     h.fired = true;
     buzz(c, 80);
+    sfx('done');
     tapped(h.pick, { carried: h.kind === 'part' });
   }
   function release(c) {
     const h = held.get(c);
     if (!h) return;
     held.delete(c);
-    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; return; }
+    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardInRoom(); return; }
     if (h.kind !== 'part') return;
+    if (!h.fired) sfx('drop');
     const g = h.x && h.x.gesture;
     const moved = h.node.getWorldPosition(new THREE.Vector3()).distanceTo(h.start);
     if (!h.fired && g === 'pull' && moved > 0.08) fire(c, h);
@@ -1091,16 +1290,21 @@ export function startLab(lab, opts = {}) {
     gm.decompose(o.position, o.quaternion, gs);
     o.scale.copy(s);
   }
-  function tickHeld() {
+  function tickHeld(dt = 1 / 72) {
     for (const [c, h] of held) {
       if (h.kind === 'turn') {
         let d = rollOf(c) - h.roll;
         if (d > Math.PI) d -= 2 * Math.PI;
         if (d < -Math.PI) d += 2 * Math.PI;
-        if (Math.abs(d) > 35 * DEG) { h.roll = rollOf(c); if (openAction(h.pick)) { buzz(c); tapped(h.pick); } }
+        if (Math.abs(d) > 35 * DEG) { h.roll = rollOf(c); if (openAction(h.pick)) { buzz(c); sfx('notch'); tapped(h.pick); } }
         continue;
       }
       if (h.kind === 'board') { follow(c, board, h.offset); continue; }
+      if (h.pull) {
+        h.pull.t = Math.min(1, h.pull.t + dt / 0.2);
+        h.offset.compose(new THREE.Vector3().lerpVectors(h.pull.from, h.pull.to, ease(h.pull.t)), h.pull.q, h.pull.sc);
+        if (h.pull.t >= 1) h.pull = null;
+      }
       follow(c, h.node, h.offset);
       const now = c.getWorldPosition(new THREE.Vector3());
       h.travel += now.distanceTo(h.last);
@@ -1160,6 +1364,7 @@ export function startLab(lab, opts = {}) {
     landRing.visible = false;
     rig.position.set(0, 0, 0);
     rig.rotation.set(0, 0, 0);
+    shade.visible = false; tunnel.visible = false; landArrow.visible = false; settings = false; clearHover();
     flyTo(wf.step.view || Object.keys(lab.views)[0], true);
     resize();
   });
@@ -1194,16 +1399,17 @@ export function startLab(lab, opts = {}) {
     tick(dt);
     tickAmbient(dt);
     tickRopes(dt);
-    if (held.size) tickHeld();
+    if (held.size) tickHeld(dt);
     for (const s of spinning) s.o.rotation[s.prop[1]] += s.rate * dt;
     if (!renderer.xr.isPresenting) controls.update();
     else {
       if (boardDirty) {
-        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board') });
+        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, stations });
         boardTex.needsUpdate = true;
         boardDirty = false;
       }
-      tickSticks();
+      tickSticks(dt);
+      for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = c.userData.grip ? 0.016 : 0.02; }
       if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
       dot.visible = false;
       for (const c of rays) {
@@ -1267,6 +1473,7 @@ export function startLab(lab, opts = {}) {
       if (k === 0 || k === 4) { const c = rays[k / 4]; xrAim[k / 4] = held.has(c) || boardHit(controllerRay(c)) ? null : pickAlong(controllerRay(c), true); }
     }
     const want = new Set(stepPicks(wf.step));
+    if (kit && renderer.xr.isPresenting) setHover(xrAim.filter(Boolean)); else if (hovered.length) clearHover();
     if (renderer.xr.isPresenting) { for (const p of xrAim) if (p) want.add(p); } else if (hoverPick) want.add(hoverPick);
     camera.getWorldQuaternion(cq);
     for (const t of tags) {
@@ -1279,8 +1486,8 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+  const xr = { rays, board, held, rig, opt, kit, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, stations }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
 }

@@ -52,3 +52,34 @@ export function intent({ trigger, grip, hand = false }) {
   if (trigger) return 'press';
   return 'none';
 }
+
+// The heading (three.js yaw: 0 looks down -z, positive turns left) of a direction on the floor.
+export const yawOf = (dx, dz) => Math.atan2(-dx, -dz);
+
+// Choosing which way to face after a teleport: while aiming, the thumbstick's direction is read as a compass
+// needle laid on the landing spot, forward being the way the arc was thrown. A stick still pointing more or less
+// forward (within `dead` radians) means "leave me facing as I am". Returns the turn to make, or 0.
+export function facingTurn(arcYaw, stickX, stickY, headYaw, dead = 25 * Math.PI / 180) {
+  const a = Math.atan2(stickX, -stickY);            // clockwise from forward
+  if (Math.abs(a) < dead) return 0;
+  let t = arcYaw - a - headYaw;
+  while (t > Math.PI) t -= 2 * Math.PI;
+  while (t < -Math.PI) t += 2 * Math.PI;
+  return t;
+}
+
+// A fingertip pressing a panel: it was in front of the surface last frame, is at or just through it now, and is
+// inside the panel. zBefore and zNow are distances in front of the surface (metres); u, v are 0..1 across and down.
+export function poked(zBefore, zNow, u, v, { skin = 0.004, depth = 0.05 } = {}) {
+  return zBefore > skin && zNow <= skin && zNow > -depth && u >= 0 && u <= 1 && v >= 0 && v <= 1;
+}
+
+// Walking with the thumbstick: a step along the way the head faces (fwd, a unit vector on the floor), kept inside
+// the room. Returns how far the floor moves in x and z.
+export function stride(head, fwd, stickX, stickY, dt, bounds, speed = 1.4) {
+  const dx = (fwd[0] * -stickY + -fwd[2] * stickX) * speed * dt;
+  const dz = (fwd[2] * -stickY + fwd[0] * stickX) * speed * dt;
+  const x = Math.min(bounds.x[1], Math.max(bounds.x[0], head[0] + dx));
+  const z = Math.min(bounds.z[1], Math.max(bounds.z[0], head[2] + dz));
+  return [x - head[0], z - head[2]];
+}

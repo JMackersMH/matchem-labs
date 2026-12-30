@@ -36,7 +36,7 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = '500 22px Figtree, system-ui, sans-serif';
-  ctx.fillText(xr.wrist ? 'On your wrist' : 'Hold here to move the board', PAD + 56, BOARD_BAR / 2 + 1);
+  ctx.fillText(xr.wrist ? 'On your wrist' : xr.kit ? 'Hold to move' : 'Hold here to move the board', PAD + 56, BOARD_BAR / 2 + 1);
   const bar = (id, label, x, w) => {
     ctx.fillStyle = UI.head;
     ctx.fillRect(x, 8, w, BOARD_BAR - 16);
@@ -49,7 +49,9 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   };
   bar('board:wrist', xr.wrist ? 'Put in the room' : 'Put on my wrist', W - PAD - 200, 200);
   if (!xr.wrist) bar('board:here', 'Bring here', W - PAD - 200 - 12 - 150, 150);
+  if (xr.kit) bar('xr:settings', xr.settings ? 'Back to steps' : 'Settings', W - PAD - 200 - 12 - 150 - 12 - 170, 170);
   ctx.translate(0, BOARD_BAR);
+  if (xr.settings) { drawSettings(ctx, xr, hits); return hits; }
   ctx.fillStyle = UI.head;
   ctx.fillRect(0, 0, W, 96);
   ctx.textBaseline = 'middle';
@@ -179,4 +181,53 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   if (v.last) button('restart', 'Start again', 2 * PAD + bw, bw, 92, { primary: true, size: 34 });
   else button('next', 'Next', 2 * PAD + bw, bw, 92, { primary: true, off: !v.canNext, weight: '700', size: 34 });
   return hits;
+}
+
+
+// The settings page of the board: how you move, how you turn, your height, which hand, and where to go.
+function drawSettings(ctx, xr, hits) {
+  const W = BOARD_W, o = xr.opt;
+  let y = 44;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = UI.ink;
+  ctx.font = '600 44px Figtree, system-ui, sans-serif';
+  ctx.fillText('Settings', PAD, y + 22);
+  y += 84;
+  const row = (label, note, buttons) => {
+    ctx.fillStyle = UI.ink;
+    ctx.font = '600 30px Figtree, system-ui, sans-serif';
+    ctx.fillText(label, PAD, y + 16);
+    ctx.fillStyle = UI.dim;
+    ctx.font = '400 24px Figtree, system-ui, sans-serif';
+    ctx.fillText(note, PAD, y + 50);
+    y += 76;
+    const w = (W - 2 * PAD - (buttons.length - 1) * 14) / buttons.length;
+    buttons.forEach(([id, text, on], i) => {
+      const x = PAD + i * (w + 14);
+      ctx.fillStyle = on ? UI.btnHot : UI.btn;
+      ctx.fillRect(x, y, w, 64);
+      ctx.strokeStyle = on ? UI.gold : UI.rule;
+      ctx.lineWidth = on ? 4 : 2;
+      ctx.strokeRect(x + 2, y + 2, w - 4, 60);
+      ctx.fillStyle = UI.ink;
+      ctx.font = '500 30px Figtree, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, x + w / 2, y + 33);
+      ctx.textAlign = 'left';
+      hits.push({ id, x, y: y + BOARD_BAR, w, h: 64 });
+    });
+    y += 64 + 22;
+  };
+  row('Moving', 'Jump: thumbstick forward, let go. Walk: glide with the thumbstick.', [['xr:set:move:teleport', 'Jump', o.move === 'teleport'], ['xr:set:move:smooth', 'Walk', o.move === 'smooth']]);
+  row('Turning', 'Thumbstick left or right.', [['xr:set:turn:snap', 'In steps', o.turn === 'snap'], ['xr:set:turn:smooth', 'Smoothly', o.turn === 'smooth']]);
+  row('Fade on jumps and turns', 'A blink of black that makes sudden moves easier on the eyes.', [['xr:set:blink:1', 'On', o.blink], ['xr:set:blink:0', 'Off', !o.blink]]);
+  const cm = Math.round((o.height + (o.seated ? 0.4 : 0)) * 100);
+  row('Your height', cm ? `Raised ${cm} cm` : 'As you stand', [['xr:height:-1', 'Lower', false], ['xr:height:1', 'Higher', false], ['xr:set:seated:' + (o.seated ? 0 : 1), 'Seated', o.seated]]);
+  row('Main hand', 'The board is worn on the other wrist.', [['xr:set:hand:right', 'Right', o.hand === 'right'], ['xr:set:hand:left', 'Left', o.hand === 'left']]);
+  row('Sounds', 'Clicks, grabs and jumps.', [['xr:set:sound:1', 'On', o.sound], ['xr:set:sound:0', 'Off', !o.sound]]);
+  if (xr.stations && xr.stations.length) row('Go to', 'Takes you straight there.', xr.stations.map(([view, name]) => ['xr:go:' + view, name, false]));
+  ctx.fillStyle = UI.dim;
+  ctx.font = '400 24px Figtree, system-ui, sans-serif';
+  ctx.fillText('Y or B hides and shows this board. X or A brings it in front of you.', PAD, y + 10);
 }

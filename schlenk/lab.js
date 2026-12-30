@@ -452,6 +452,7 @@ const counter = [
 
 export const lab = {
   id: 'schlenk',
+  xrKit: true,          // the headset kit (walking, settings, sounds, a controller in the hand...) is being tried here first
   name: 'Schlenk line',
   title: 'Schlenk line techniques',
   maker: 'A double-manifold glass vacuum/inert-gas line',
