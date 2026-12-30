@@ -591,10 +591,10 @@ export function startLab(lab, opts = {}) {
     (function walk(n) { if (!n.visible) return; if (n.isMesh) out.push(n); for (const c of n.children) walk(c); })(root);
     return out;
   }
-  function pickAlong(ray) {
+  function pickAlong(ray, quiet = false) {
     raycaster.ray.copy(ray);
     const all = raycaster.intersectObjects(meshesShown(), false);
-    if (all[0] && all[0].object.userData.rope) nudgeRope(all[0].object, all[0].point, ray.direction);
+    if (!quiet && all[0] && all[0].object.userData.rope) nudgeRope(all[0].object, all[0].point, ray.direction);
     const hits = all.map((h) => ({ pick: pickOf(h.object), soft: !!h.object.userData.soft })).filter((h) => h.pick);
     if (!hits.length) return null;
     const a = wf.step.act || {};
@@ -618,6 +618,16 @@ export function startLab(lab, opts = {}) {
   }
   let down = null;
   renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+  // what the pointer rests on: its name tag shows (looked up a few times a second, not on every move)
+  let hoverPick = null, hoverAt = 0;
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (e.buttons || performance.now() - hoverAt < 90) return;
+    hoverAt = performance.now();
+    const r = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    hoverPick = pickAlong(raycaster.ray.clone(), true);
+  });
+  renderer.domElement.addEventListener('pointerleave', () => { hoverPick = null; });
   renderer.domElement.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
     const r = renderer.domElement.getBoundingClientRect();
@@ -1236,13 +1246,33 @@ export function startLab(lab, opts = {}) {
       m.position.copy(host.worldToLocal(top.clone()));
       host.getWorldScale(ws);
       m.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z);
-      tags.push({ m, host });
+      tags.push({ m, host, pick });
     }
   }
   const tq = new THREE.Quaternion(), cq = new THREE.Quaternion();
+  // A tag shows only when it is wanted: on the parts the step in hand is about (not in practice, where finding
+  // them is the exercise, until a hint is asked for), and on whatever the pointer or a controller is aimed at.
+  const stepPicks = (st) => {
+    const a = st.act || {};
+    if (wf.practice && !wf.shown[st.id]) return [];
+    if (a.kind === 'tap') return [].concat(a.target);
+    if (a.kind === 'do') return a.actions.flatMap((x) => [].concat(x.target));
+    return [];
+  };
+  let tagFrame = 0;
+  const xrAim = [null, null];
   function tickTags() {
+    if (renderer.xr.isPresenting && rays.length) {
+      const k = ++tagFrame % 8;                     // each controller's aim is looked up every eighth frame, in turn
+      if (k === 0 || k === 4) { const c = rays[k / 4]; xrAim[k / 4] = held.has(c) || boardHit(controllerRay(c)) ? null : pickAlong(controllerRay(c), true); }
+    }
+    const want = new Set(stepPicks(wf.step));
+    if (renderer.xr.isPresenting) { for (const p of xrAim) if (p) want.add(p); } else if (hoverPick) want.add(hoverPick);
     camera.getWorldQuaternion(cq);
-    for (const t of tags) t.m.quaternion.copy(t.host.getWorldQuaternion(tq).invert()).multiply(cq);
+    for (const t of tags) {
+      t.m.visible = want.has(t.pick);
+      if (t.m.visible) t.m.quaternion.copy(t.host.getWorldQuaternion(tq).invert()).multiply(cq);
+    }
   }
 
   buildRopes();
