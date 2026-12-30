@@ -83,3 +83,25 @@ export function stride(head, fwd, stickX, stickY, dt, bounds, speed = 1.4) {
   const z = Math.min(bounds.z[1], Math.max(bounds.z[0], head[2] + dz));
   return [x - head[0], z - head[2]];
 }
+
+// ---- the lab in your own room (AR). The lab stays where it is; the reader's floor (the rig) is moved, turned and
+// scaled so that the lab's anchor point A lands on the spot P of their room, turned by phi, at 1/k of its size.
+// A lab point L is seen at  U = P + Rot(phi)·(L − A)/k ;  so the rig, which maps U to L, is:
+const rotY = (v, a) => [v[0] * Math.cos(a) + v[2] * Math.sin(a), v[1], -v[0] * Math.sin(a) + v[2] * Math.cos(a)];
+export function arRig(A, P, phi, k = 1) {
+  const r = rotY(P, -phi);
+  return { at: [A[0] - k * r[0], A[1] - k * r[1], A[2] - k * r[2]], yaw: -phi, scale: k };
+}
+// where a lab point is seen in the room, for a given placement (the inverse of the rig: used by the checks)
+export function arSeen(L, A, P, phi, k = 1) {
+  const d = rotY([(L[0] - A[0]) / k, (L[1] - A[1]) / k, (L[2] - A[2]) / k], phi);
+  return [P[0] + d[0], P[1] + d[1], P[2] + d[2]];
+}
+// The turn that makes the lab's front (its +z side) face the reader, who looks along fwd.
+export const arFacing = (fwd) => Math.atan2(-fwd[0], -fwd[2]);
+// Dragging the lab about with a hand: it follows the hand from where the drag began (c0 to c), turning with the
+// hand by dpsi about the hand itself, and rising with it only when lift is allowed (a model on a table).
+export function arDrag(P0, phi0, c0, c, dpsi = 0, lift = false) {
+  const d = rotY([P0[0] - c0[0], 0, P0[2] - c0[2]], dpsi);
+  return { P: [c[0] + d[0], lift ? P0[1] + c[1] - c0[1] : P0[1], c[2] + d[2]], phi: phi0 + dpsi };
+}

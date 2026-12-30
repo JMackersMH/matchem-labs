@@ -10,7 +10,7 @@ import { MATS, UI, checkParts } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -751,6 +751,13 @@ export function startLab(lab, opts = {}) {
         if (key === 'hand') { if (wrist) boardToWrist(); else boardHere(); }
       }
       if (what === 'height') { opt.height = Math.max(-0.3, Math.min(0.6, +(opt.height + 0.1 * +key).toFixed(2))); rig.position.y = floorY(); }
+      if (what === 'ar') {
+        if (key === 'full') arPlace(false);
+        if (key === 'mini') arPlace(true);
+        if (key === 'here') arPlace(ar.mini);
+        if (key === 'move') ar.moving = !ar.moving;
+        if (key === 'size') { ar.k = Math.max(3, Math.min(20, ar.k * (val === '1' ? 0.8 : 1.25))); arApply(); }
+      }
       if (what === 'go') { settings = false; blink(() => { stoodAt = null; boardPlaced = false; standAt(lab.views[key], key); }); }
       saveOpt();
       boardDirty = true;
@@ -939,19 +946,20 @@ export function startLab(lab, opts = {}) {
   function boardHere() {
     const at = headPos(), fwd = headFwd(), left = new THREE.Vector3(fwd.z, 0, -fwd.x);
     // a panel you point at belongs about a metre away: nearer than that and people reach for it instead
-    const p = at.clone().addScaledVector(fwd, kit ? 1.0 : 0.62).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide()).setY(Math.max(0.95, at.y - 0.3));
+    const u = rig.scale.x;          // the reader's own metres (they are a giant beside a table-top model)
+    const p = at.clone().addScaledVector(fwd, (kit ? 1.0 : 0.62) * u).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide() * u).setY(ar.on ? at.y - 0.25 * u : Math.max(0.95, at.y - 0.3));
     rig.updateMatrixWorld(true);
     if (board.parent !== rig) rig.add(board);
     board.scale.setScalar(kit ? 1.25 : 1);
     board.position.copy(rig.worldToLocal(p.clone()));
-    board.lookAt(at.x, at.y - 0.05, at.z);
+    board.lookAt(at.x, at.y - 0.05 * u, at.z);
     wrist = false;
     boardDirty = true;
     boardInRoom();
   }
   // the board is never left inside a wall, under the floor or above the ceiling
   function boardInRoom() {
-    if (wrist || board.parent !== rig) return;
+    if (wrist || board.parent !== rig || ar.on) return;      // in your own room there are no lab walls to keep it out of
     rig.updateMatrixWorld(true);
     const p = board.getWorldPosition(new THREE.Vector3());
     const q = p.clone();
@@ -972,6 +980,7 @@ export function startLab(lab, opts = {}) {
     boardDirty = true;
   }
   function standAt(v, name) {
+    if (ar.on) return;                             // in your own room you walk; the lab is not moved under you
     if (name && name === stoodAt) return;          // the same place: the reader stays where they have walked to
     stoodAt = name || null;
     const eye = new THREE.Vector3(...v.eye), look = new THREE.Vector3(...v.look);
@@ -1061,6 +1070,53 @@ export function startLab(lab, opts = {}) {
     rig.rotation.y = r.yaw;
     boardInRoom();
   }
+  // ---------------------------------------------------------------- the lab in your own room (AR)
+  // Passthrough: the room's walls and floor are put away and the bench and instrument stand in the reader's own
+  // room, full size on the floor, or as a model on a table (the reader made a giant: their floor is scaled up).
+  // The lab itself never moves; the reader's floor does (arRig).
+  const roomNodes = [];
+  for (const p of lab.parts) { if (p.id === 'bench') break; if (!p.in && nodes.get(p.id)) roomNodes.push([p.id, nodes.get(p.id)]); }
+  const ar = { on: false, want: false, placed: false, mini: false, moving: false, A: [0, 0, 0], P: [0, 0, -1], phi: 0, k: 1, frames: 0 };
+  const stepSpot = () => { const v = lab.views[wf.step.view] || Object.values(lab.views)[0]; return [v.look[0], 0, v.look[2]]; };
+  function arApply() {
+    const r = arRig(ar.A, ar.P, ar.phi, ar.k);
+    rig.position.fromArray(r.at);
+    rig.rotation.set(0, r.yaw, 0);
+    rig.scale.setScalar(r.scale);
+    rig.updateMatrixWorld(true);
+  }
+  // put the lab in front of the reader: full size with the step in hand an arm's length away on the floor, or the
+  // whole lab as a model at about table height
+  function arPlace(mini = ar.mini) {
+    ar.mini = mini;
+    ar.k = mini ? 8 : 1;
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).setY(0);
+    if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+    f.normalize();
+    const h = camera.position;          // the head, in the reader's own room
+    ar.A = mini ? [0.1, 0, 0.1] : stepSpot();
+    ar.P = mini ? [h.x + f.x * 0.6, Math.max(0.4, h.y - 0.75), h.z + f.z * 0.6] : [h.x + f.x * 0.95, 0, h.z + f.z * 0.95];
+    ar.phi = arFacing([f.x, 0, f.z]);
+    ar.placed = true;
+    arApply();
+    for (const [id, n] of roomNodes) n.visible = mini && /^(floor|roomWalkLine)/.test(id);     // a model keeps its floor as a base
+    boardHere();
+  }
+  function arDragStart(c) {
+    const yaw = yawOf(...(() => { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion); return [d.x, d.z]; })());
+    held.set(c, { kind: 'lab', c0: c.position.toArray(), yaw0: yaw, P0: [...ar.P], phi0: ar.phi });
+    buzz(c);
+  }
+  function arDragTick(c, h) {
+    const d = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion);
+    let dpsi = c.userData.trigger ? yawOf(d.x, d.z) - h.yaw0 : 0;       // it turns with the hand only while the trigger is held too
+    if (dpsi > Math.PI) dpsi -= 2 * Math.PI;
+    if (dpsi < -Math.PI) dpsi += 2 * Math.PI;
+    const r = arDrag(h.P0, h.phi0, h.c0, c.position.toArray(), dpsi, ar.mini);
+    ar.P = r.P; ar.phi = r.phi;
+    arApply();
+  }
+
   // The thumbsticks. Forward aims a jump and letting go makes it (turn the stick while aiming to choose which way
   // you will face); left or right turns you, in steps of 30 degrees or smoothly. With walking chosen, the stick of
   // the hand you do not work with glides you about instead. Y or B hides and shows the board; X or A brings it.
@@ -1075,7 +1131,7 @@ export function startLab(lab, opts = {}) {
         if (bring && !c.userData.wasBring) { board.visible = true; boardHere(); boardPlaced = true; sfx('click'); }
         c.userData.wasHide = hide; c.userData.wasBring = bring;
       }
-      if (held.has(c)) { c.userData.aim = false; continue; }
+      if (held.has(c) || ar.on) { c.userData.aim = false; continue; }
       const sx = pad.axes[2], sy = pad.axes[3], push = Math.hypot(sx, sy);
       const walks = kit && opt.move === 'smooth' && c.userData.hand === (opt.hand === 'left' ? 'right' : 'left');
       if (walks) {
@@ -1164,6 +1220,7 @@ export function startLab(lab, opts = {}) {
         else if (hit.id && which === 'trigger') { sfx('click'); press(hit.id); }
         return;
       }
+      if (ar.on && ar.moving) { if (which === 'grip') arDragStart(c); return; }
       const w = what();
       if (w === 'grab') { c.userData.tap = null; grabAlong(c); }
       else if (w === 'turn') turnAlong(c);
@@ -1172,6 +1229,7 @@ export function startLab(lab, opts = {}) {
     const btnUp = (which) => {
       c.userData[which] = false;
       const h = held.get(c);
+      if (h && h.kind === 'lab') { if (which === 'grip') held.delete(c); return; }
       if (h) { release(c); c.userData.tap = null; return; }
       if (which === 'trigger' && c.userData.tap) { const pick = c.userData.tap; c.userData.tap = null; if (!c.userData.grip) { sfx('click'); tapped(pick); } }
     };
@@ -1262,6 +1320,7 @@ export function startLab(lab, opts = {}) {
     const h = held.get(c);
     if (!h) return;
     held.delete(c);
+    if (h.kind === 'lab') return;
     if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardInRoom(); return; }
     if (h.kind !== 'part') return;
     if (!h.fired) sfx('drop');
@@ -1300,6 +1359,7 @@ export function startLab(lab, opts = {}) {
         continue;
       }
       if (h.kind === 'board') { follow(c, board, h.offset); continue; }
+      if (h.kind === 'lab') { arDragTick(c, h); continue; }
       if (h.pull) {
         h.pull.t = Math.min(1, h.pull.t + dt / 0.2);
         h.offset.compose(new THREE.Vector3().lerpVectors(h.pull.from, h.pull.to, ease(h.pull.t)), h.pull.q, h.pull.sc);
@@ -1344,6 +1404,15 @@ export function startLab(lab, opts = {}) {
     board.visible = true;
     camera.position.set(0, 0, 0);
     camera.rotation.set(0, 0, 0);
+    ar.on = ar.want; ar.want = false; ar.placed = false; ar.frames = 0; ar.moving = false;
+    if (ar.on) {
+      // your own room shows wherever nothing is drawn: no backdrop, no lab walls, and you start on the settings page
+      scene.userData.bg = scene.background; scene.background = null;
+      for (const [, n] of roomNodes) n.visible = false;
+      settings = true; boardPlaced = true;
+      boardDirty = true;
+      return;
+    }
     camera.layers.enable(ENV_LAYER);          // in a headset you stand in the room: it has its ceiling and all four walls
     stoodAt = null;
     boardPlaced = false;
@@ -1362,8 +1431,10 @@ export function startLab(lab, opts = {}) {
     dot.visible = false;
     arcLine.visible = false;
     landRing.visible = false;
+    if (ar.on) { ar.on = false; scene.background = scene.userData.bg; for (const [, n] of roomNodes) n.visible = true; syncScene(false); }
     rig.position.set(0, 0, 0);
     rig.rotation.set(0, 0, 0);
+    rig.scale.setScalar(1);
     shade.visible = false; tunnel.visible = false; landArrow.visible = false; settings = false; clearHover();
     flyTo(wf.step.view || Object.keys(lab.views)[0], true);
     resize();
@@ -1375,6 +1446,21 @@ export function startLab(lab, opts = {}) {
       if (!ok) return;
       const b = VRButton.createButton(renderer, { optionalFeatures: ['local-floor', 'hand-tracking'] });
       b.id = 'vrButton';
+      viewEl.appendChild(b);
+    }).catch(() => {});
+    // the same lab in your own room, where the headset can show the room (kit labs, while it is tried out)
+    if (kit) navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
+      if (!ok) return;
+      const b = document.createElement('button');
+      b.id = 'arButton';
+      b.textContent = 'ENTER AR';
+      b.addEventListener('click', () => {
+        if (renderer.xr.isPresenting) return;
+        navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor', 'hand-tracking'] }).then((session) => {
+          ar.want = true;
+          renderer.xr.setSession(session);
+        }).catch(() => { ar.want = false; });
+      });
       viewEl.appendChild(b);
     }).catch(() => {});
   }
@@ -1404,10 +1490,11 @@ export function startLab(lab, opts = {}) {
     if (!renderer.xr.isPresenting) controls.update();
     else {
       if (boardDirty) {
-        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, stations });
+        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
         boardTex.needsUpdate = true;
         boardDirty = false;
       }
+      if (ar.on && !ar.placed && ++ar.frames > 4) arPlace(false);
       tickSticks(dt);
       for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = c.userData.grip ? 0.016 : 0.02; }
       if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
@@ -1486,8 +1573,8 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, stations }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+  const xr = { rays, board, held, rig, opt, kit, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
 }

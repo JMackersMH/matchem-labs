@@ -219,6 +219,20 @@ function drawSettings(ctx, xr, hits) {
     });
     y += 64 + 22;
   };
+  if (xr.ar) {
+    // in your own room: how big the lab is, where it stands, and nothing about jumping or walking
+    const a = xr.ar;
+    row('The lab in your room', 'Full size on your floor, or a model on a table.', [['xr:ar:full', 'Full size', !a.mini], ['xr:ar:mini', 'Table-top model', a.mini]]);
+    row('Where it stands', a.moving ? 'Hold the grip and move your hand. Add the trigger to turn it.' : 'Move it by hand, or bring the step in hand to where you are.',
+      [['xr:ar:move', a.moving ? 'Done moving' : 'Move it by hand', a.moving], ['xr:ar:here', a.mini ? 'Bring it to me' : 'Bring this step to me', false]]);
+    if (a.mini) row('Size of the model', 'About 1/' + Math.round(a.k) + ' of full size.', [['xr:ar:size:0', 'Smaller', false], ['xr:ar:size:1', 'Bigger', false]]);
+    row('Main hand', 'The board is worn on the other wrist.', [['xr:set:hand:right', 'Right', o.hand === 'right'], ['xr:set:hand:left', 'Left', o.hand === 'left']]);
+    row('Sounds', 'Clicks, grabs and turns.', [['xr:set:sound:1', 'On', o.sound], ['xr:set:sound:0', 'Off', !o.sound]]);
+    ctx.fillStyle = UI.dim;
+    ctx.font = '400 24px Figtree, system-ui, sans-serif';
+    ctx.fillText('Walk about your room to reach things. Y or B hides this board; X or A brings it.', PAD, y + 10);
+    return;
+  }
   row('Moving', 'Jump: thumbstick forward, let go. Walk: glide with the thumbstick.', [['xr:set:move:teleport', 'Jump', o.move === 'teleport'], ['xr:set:move:smooth', 'Walk', o.move === 'smooth']]);
   row('Turning', 'Thumbstick left or right.', [['xr:set:turn:snap', 'In steps', o.turn === 'snap'], ['xr:set:turn:smooth', 'Smoothly', o.turn === 'smooth']]);
   row('Fade on jumps and turns', 'A blink of black that makes sudden moves easier on the eyes.', [['xr:set:blink:1', 'On', o.blink], ['xr:set:blink:0', 'Off', !o.blink]]);
