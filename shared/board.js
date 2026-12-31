@@ -39,7 +39,7 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = '500 22px Figtree, system-ui, sans-serif';
-  ctx.fillText(xr.wrist ? 'On your wrist' : xr.kit ? 'Hold to move' : 'Hold here to move the board', PAD + 56, BOARD_BAR / 2 + 1);
+  ctx.fillText(xr.wrist ? 'On your wrist' : 'Grip the board to move it', PAD + 56, BOARD_BAR / 2 + 1);
   const bar = (id, label, x, w) => {
     ctx.fillStyle = C.head;
     ctx.fillRect(x, 8, w, BOARD_BAR - 16);

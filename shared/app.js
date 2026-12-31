@@ -958,22 +958,61 @@ export function startLab(lab, opts = {}) {
     if (board.parent !== rig) rig.add(board);
     board.scale.setScalar(kit ? 1.25 : 1);
     board.position.copy(rig.worldToLocal(p.clone()));
-    board.lookAt(at.x, at.y - 0.05 * u, at.z);
     wrist = false;
     boardDirty = true;
+    boardWanted();
     boardInRoom();
   }
   // the board is never left inside a wall, under the floor or above the ceiling
+  // Where the reader wants the board (set when it is placed, brought or let go of), in their own floor's frame.
+  // What is drawn may sit nearer than that: see boardClear.
+  const boardWant = { pos: new THREE.Vector3(), scale: 1, set: false };
+  function boardWanted() { boardWant.pos.copy(board.position); boardWant.scale = kit ? 1.25 : 1; boardWant.set = true; board.scale.setScalar(boardWant.scale); }
+  // the board is never left inside a wall, under the floor or above the ceiling
   function boardInRoom() {
-    if (wrist || board.parent !== rig || ar.on) return;      // in your own room there are no lab walls to keep it out of
+    if (wrist || board.parent !== rig) return;
+    if (!ar.on) {                                  // in your own room there are no lab walls to keep it out of
+      rig.updateMatrixWorld(true);
+      const p = rig.localToWorld(boardWant.pos.clone());
+      const q = p.clone();
+      q.x = Math.min(4.35, Math.max(-2.9, q.x)); q.z = Math.min(3.95, Math.max(-1.55, q.z)); q.y = Math.min(2.4, Math.max(0.75, q.y));
+      if (q.distanceToSquared(p) > 1e-6) boardWant.pos.copy(rig.worldToLocal(q));
+    }
+    boardClear();
+  }
+  // Nor inside a bench, a cabinet or the instrument, nor behind one. Lines are drawn from the reader's eyes to the
+  // middle, corners and edges of the board where they want it; if anything stands in the way of one, the board is
+  // brought straight towards them until it is a hand's breadth in front of that thing, and made smaller by the
+  // same amount, so it looks the same size and sits in the same direction. When the way is clear it goes back.
+  const clearPts = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
+  function boardClear() {
+    if (wrist || board.parent !== rig || !boardWant.set || [...held.values()].some((h) => h.kind === 'board')) return 1;
+    const head = headPos(), u = rig.scale.x, hM = BOARD_M * BOARD_H / BOARD_W;
+    board.position.copy(boardWant.pos);
+    board.scale.setScalar(boardWant.scale);
     rig.updateMatrixWorld(true);
-    const p = board.getWorldPosition(new THREE.Vector3());
-    const q = p.clone();
-    q.x = Math.min(4.35, Math.max(-2.9, q.x)); q.z = Math.min(3.95, Math.max(-1.55, q.z)); q.y = Math.min(2.4, Math.max(0.75, q.y));
-    if (q.distanceToSquared(p) < 1e-6) return;
-    board.position.copy(rig.worldToLocal(q.clone()));
-    const h = headPos();
-    board.lookAt(h.x, h.y - 0.05, h.z);
+    const centre = board.getWorldPosition(new THREE.Vector3());
+    board.lookAt(head.x, head.y - 0.05 * u, head.z);
+    board.updateMatrixWorld(true);
+    const dc = centre.distanceTo(head);
+    let k = 1;
+    const w = new THREE.Vector3(), all = meshesShown();
+    for (const [x, y] of clearPts) {
+      board.localToWorld(w.set(x * BOARD_M / 2, y * hM / 2, 0));
+      const len = w.distanceTo(head);
+      raycaster.set(head, w.sub(head).normalize());
+      raycaster.far = len + 0.03 * u;
+      const hit = raycaster.intersectObjects(all, false)[0];
+      if (hit) k = Math.min(k, (hit.distance - 0.1 * u) / len);
+    }
+    raycaster.far = Infinity;
+    k = Math.max(k, Math.min(1, 0.42 * u / dc));       // but never nearer than a forearm: closer than that it cannot be read
+    if (k < 0.995) {
+      board.position.copy(rig.worldToLocal(head.clone().lerp(centre, k)));
+      board.scale.setScalar(boardWant.scale * k);
+      board.lookAt(head.x, head.y - 0.05 * u, head.z);
+    }
+    return k;
   }
   function boardToWrist() {
     const off = kit && opt.hand === 'left' ? 'right' : 'left';
@@ -1003,9 +1042,8 @@ export function startLab(lab, opts = {}) {
       // until the reader has put it somewhere themselves: to the left of the place, at reading height
       const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
       const p = at.clone().addScaledVector(fwd, kit ? 1.0 : 0.62).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide()).setY(1.25 + floorY());
-      board.scale.setScalar(kit ? 1.25 : 1);
       board.position.copy(rig.worldToLocal(p.clone()));
-      board.lookAt(at.x, 1.5 + floorY(), at.z);
+      boardWanted();
     }
     boardInRoom();
   }
@@ -1260,7 +1298,7 @@ export function startLab(lab, opts = {}) {
       const ray = controllerRay(c);
       const hit = boardHit(ray);
       if (hit) {
-        if (hit.bar && !hit.id && !wrist) dragBoard(c);
+        if (!wrist && ((hit.bar && !hit.id) || which === 'grip')) dragBoard(c);      // the grip takes hold of the board anywhere; its top bar works with either button
         else if (hit.id && which === 'trigger') { sfx('click'); press(hit.id); }
         return;
       }
@@ -1371,7 +1409,7 @@ export function startLab(lab, opts = {}) {
     if (!h) return;
     held.delete(c);
     if (h.kind === 'lab') return;
-    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardInRoom(); return; }
+    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardWanted(); boardInRoom(); return; }
     if (h.kind !== 'part') return;
     if (!h.fired) sfx('drop');
     const g = h.x && h.x.gesture;
@@ -1564,6 +1602,7 @@ export function startLab(lab, opts = {}) {
       tickSticks(dt);
       for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = (c.userData.grip ? 0.016 : 0.02) * (c.userData.model.squeeze.userData.side || 1); }
       if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
+      if (xrFrame % 30 === 11) boardClear();          // you walked, or something moved: keep the board in front of things
       dot.visible = false;
       let lit = null;
       for (const c of rays) {
@@ -1645,7 +1684,7 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+  const xr = { rays, board, held, rig, opt, kit, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
     drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
