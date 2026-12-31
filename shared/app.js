@@ -1008,13 +1008,14 @@ export function startLab(lab, opts = {}) {
     wrist = false;
     boardDirty = true;
     boardWanted();
+    boardGoal.set = false;
     boardInRoom();
   }
   // the board is never left inside a wall, under the floor or above the ceiling
   // Where the reader wants the board (set when it is placed, brought or let go of), in their own floor's frame.
   // What is drawn may sit nearer than that: see boardClear.
   const boardWant = { pos: new THREE.Vector3(), scale: 1, set: false };
-  function boardWanted() { boardWant.pos.copy(board.position); boardWant.scale = kit ? 1.25 : 1; boardWant.set = true; board.scale.setScalar(boardWant.scale); }
+  function boardWanted() { boardWant.pos.copy(board.position); boardWant.scale = kit ? 1.25 : 1; boardWant.set = true; }
   // the board is never left inside a wall, under the floor or above the ceiling
   function boardInRoom() {
     if (wrist || board.parent !== rig) return;
@@ -1032,34 +1033,58 @@ export function startLab(lab, opts = {}) {
   // brought straight towards them until it is a hand's breadth in front of that thing, and made smaller by the
   // same amount, so it looks the same size and sits in the same direction. When the way is clear it goes back.
   const clearPts = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
+  const probe = new THREE.Object3D();          // stands where the board is wanted while the lines of sight are tried
+  rig.add(probe);
+  const boardGoal = { pos: new THREE.Vector3(), scale: 1, set: false };     // where the board is gliding to
   function boardClear() {
     if (wrist || board.parent !== rig || !boardWant.set || [...held.values()].some((h) => h.kind === 'board')) return 1;
     const head = headPos(), u = rig.scale.x, hM = BOARD_M * BOARD_H / BOARD_W;
-    board.position.copy(boardWant.pos);
-    board.scale.setScalar(boardWant.scale);
+    probe.position.copy(boardWant.pos);
+    probe.scale.setScalar(boardWant.scale);
     rig.updateMatrixWorld(true);
-    const centre = board.getWorldPosition(new THREE.Vector3());
-    board.lookAt(head.x, head.y - 0.05 * u, head.z);
-    board.updateMatrixWorld(true);
+    const centre = probe.getWorldPosition(new THREE.Vector3());
+    probe.lookAt(head.x, head.y - 0.05 * u, head.z);
+    probe.updateMatrixWorld(true);
     const dc = centre.distanceTo(head);
     let k = 1;
     const w = new THREE.Vector3(), all = meshesShown();
     for (const [x, y] of clearPts) {
-      board.localToWorld(w.set(x * BOARD_M / 2, y * hM / 2, 0));
+      probe.localToWorld(w.set(x * BOARD_M / 2, y * hM / 2, 0));
       const len = w.distanceTo(head);
       raycaster.set(head, w.sub(head).normalize());
       raycaster.far = len + 0.03 * u;
-      const hit = raycaster.intersectObjects(all, false)[0];
+      const hit = raycaster.intersectObjects(all, false).find((h) => h.object !== wallBoard);
       if (hit) k = Math.min(k, (hit.distance - 0.1 * u) / len);
     }
     raycaster.far = Infinity;
     k = Math.max(k, Math.min(1, 0.42 * u / dc));       // but never nearer than a forearm: closer than that it cannot be read
-    if (k < 0.995) {
-      board.position.copy(rig.worldToLocal(head.clone().lerp(centre, k)));
-      board.scale.setScalar(boardWant.scale * k);
-      board.lookAt(head.x, head.y - 0.05 * u, head.z);
-    }
+    boardGoal.pos.copy(rig.worldToLocal(head.clone().lerp(centre, k)));
+    boardGoal.scale = boardWant.scale * k;
+    if (!boardGoal.set) { board.position.copy(boardGoal.pos); board.scale.setScalar(boardGoal.scale); boardFace(1); }       // the first time, it is simply there
+    boardGoal.set = true;
     return k;
+  }
+  // every frame the board eases towards its place and turns to face the reader: no jumps, no twitching
+  const faceQ = new THREE.Quaternion(), faceM = new THREE.Matrix4(), faceP = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), invQ = new THREE.Quaternion();
+  function boardFace(rate) {
+    // upright, turned towards the head: worked out in the room and brought into the board's parent's frame
+    const head = headPos();
+    board.parent.updateMatrixWorld(true);
+    faceP.copy(board.position).applyMatrix4(board.parent.matrixWorld);
+    faceM.lookAt(new THREE.Vector3(head.x, head.y - 0.05 * rig.scale.x, head.z), faceP, UP);
+    faceQ.setFromRotationMatrix(faceM);
+    faceQ.premultiply(board.parent.getWorldQuaternion(invQ).invert());
+    board.quaternion.slerp(faceQ, rate);
+  }
+  function tickBoard(dt) {
+    if (wrist || board.parent !== rig) return;
+    const dragged = [...held.values()].some((h) => h.kind === 'board');
+    if (!dragged && boardGoal.set) {
+      const a = 1 - Math.exp(-dt * 7);
+      board.position.lerp(boardGoal.pos, a);
+      board.scale.setScalar(board.scale.x + (boardGoal.scale - board.scale.x) * a);
+    }
+    boardFace(1 - Math.exp(-dt * (dragged ? 9 : 6)));
   }
   function boardToWrist() {
     const off = kit && opt.hand === 'left' ? 'right' : 'left';
@@ -1091,6 +1116,7 @@ export function startLab(lab, opts = {}) {
       const p = at.clone().addScaledVector(fwd, kit ? 1.0 : 0.62).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide()).setY(1.25 + floorY());
       board.position.copy(rig.worldToLocal(p.clone()));
       boardWanted();
+      boardGoal.set = false;
     }
     boardInRoom();
   }
@@ -1107,11 +1133,22 @@ export function startLab(lab, opts = {}) {
     btnGlow.position.set(((r.x + r.w / 2) / BOARD_W - 0.5) * BOARD_M, (0.5 - (r.y + r.h / 2) / BOARD_H) * hM, 0.0005);
     btnGlow.scale.set(r.w / BOARD_W * BOARD_M, r.h / BOARD_H * hM, 1);
   }
+  // The same board, drawn on the whiteboard on the lab's wall: the step in hand is always up there, on a screen as
+  // well as in a headset, and its buttons can be pressed there with a pointer.
+  let wallBoard = null;
+  if (nodes.get('roomBoard')) {
+    const wh = 0.77, ww = wh * BOARD_W / BOARD_H;
+    wallBoard = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), new THREE.MeshBasicMaterial({ map: boardTex, toneMapped: false }));
+    wallBoard.position.set(-0.33, 0, 0.0115);
+    nodes.get('roomBoard').add(wallBoard);
+  }
   const rays = [];
   const dot = new THREE.Mesh(new THREE.SphereGeometry(0.009, 14, 10), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
   dot.renderOrder = 12;
   dot.visible = false;
   scene.add(dot);
+  const dot2 = dot.clone();
+  scene.add(dot2);
   // the teleport arc and where it lands
   const ARC_N = 62;
   const arcLine = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC_N * 3), 3)), new THREE.LineBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.9 }));
@@ -1293,6 +1330,7 @@ export function startLab(lab, opts = {}) {
     beam.translate(0, 0, -1.25);
     const line = new THREE.Mesh(beam, new THREE.MeshBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.85 }));
     c.add(line);
+    c.userData.beam = line;
     rig.add(c);
     if (kit) {
       // a plain controller in the hand: a handle, a ring, a trigger and a grip button that move when pressed
@@ -1345,7 +1383,7 @@ export function startLab(lab, opts = {}) {
       const ray = controllerRay(c);
       const hit = boardHit(ray);
       if (hit) {
-        if (!wrist && ((hit.bar && !hit.id) || which === 'grip')) dragBoard(c);      // the grip takes hold of the board anywhere; its top bar works with either button
+        if (!wrist && !hit.wall && ((hit.bar && !hit.id) || which === 'grip')) dragBoard(c);      // the grip takes hold of the board anywhere; its top bar works with either button
         else if (hit.id && which === 'trigger') { sfx('click'); press(hit.id); }
         return;
       }
@@ -1441,7 +1479,8 @@ export function startLab(lab, opts = {}) {
   function dragBoard(c) {
     c.updateMatrixWorld(true);
     board.updateMatrixWorld(true);
-    hold(c, { kind: 'board', offset: new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(board.matrixWorld) });
+    // held by a point out along the hand, not rigidly: the hand's small tremors and twists are not passed on to it
+    hold(c, { kind: 'board', arm: c.worldToLocal(board.getWorldPosition(new THREE.Vector3())) });
     boardDirty = true;
   }
   function fire(c, h) {
@@ -1456,7 +1495,7 @@ export function startLab(lab, opts = {}) {
     if (!h) return;
     held.delete(c);
     if (h.kind === 'lab') return;
-    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardWanted(); boardInRoom(); return; }
+    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardWanted(); boardGoal.pos.copy(board.position); boardGoal.scale = board.scale.x; boardInRoom(); return; }
     if (h.kind !== 'part') return;
     if (!h.fired) sfx('drop');
     const g = h.x && h.x.gesture;
@@ -1493,7 +1532,11 @@ export function startLab(lab, opts = {}) {
         if (Math.abs(d) > 35 * DEG) { h.roll = rollOf(c); if (openAction(h.pick)) { buzz(c); sfx('notch'); tapped(h.pick); } }
         continue;
       }
-      if (h.kind === 'board') { follow(c, board, h.offset); continue; }
+      if (h.kind === 'board') {
+        const want = rig.worldToLocal(c.localToWorld(h.arm.clone()));
+        board.position.lerp(want, 1 - Math.exp(-dt * 10));
+        continue;
+      }
       if (h.kind === 'lab') { arDragTick(c, h); continue; }
       if (h.pull) {
         h.pull.t = Math.min(1, h.pull.t + dt / 0.2);
@@ -1536,13 +1579,19 @@ export function startLab(lab, opts = {}) {
     return ray;
   }
   function boardHit(ray) {
-    if (!board.visible) return null;
     raycaster.ray.copy(ray);
-    const h = raycaster.intersectObject(board, false)[0];
+    let h = board.visible ? raycaster.intersectObject(board, false)[0] : null;
+    let wall = false;
+    if (!h && wallBoard && wallBoard.parent.visible) {
+      // the copy on the whiteboard counts only if nothing stands between the pointer and it
+      h = raycaster.intersectObject(wallBoard, false)[0];
+      if (h) { const first = raycaster.intersectObjects(meshesShown(), false)[0]; if (first && first.object !== wallBoard && first.distance < h.distance - 0.01) h = null; }
+      wall = !!h;
+    }
     if (!h) return null;
     const x = h.uv.x * BOARD_W, y = (1 - h.uv.y) * BOARD_H;
     const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
-    return { id: b ? b.id : null, rect: b || null, point: h.point, bar: y <= BOARD_BAR };
+    return { id: b ? b.id : null, rect: b || null, point: h.point, bar: y <= BOARD_BAR && !wall, wall };
   }
   renderer.xr.addEventListener('sessionstart', () => {
     // a headset draws everything twice at a high frame rate: the lacquer layer is dropped there, glass keeps its shine
@@ -1580,6 +1629,7 @@ export function startLab(lab, opts = {}) {
     controls.enabled = true;
     board.visible = false;
     dot.visible = false;
+    dot2.visible = false;
     arcLine.visible = false;
     landRing.visible = false;
     if (ar.on) { ar.on = false; scene.background = scene.userData.bg; for (const [, n] of roomNodes) n.visible = true; syncScene(false); }
@@ -1587,6 +1637,7 @@ export function startLab(lab, opts = {}) {
     rig.rotation.set(0, 0, 0);
     rig.scale.setScalar(1);
     shade.visible = false; tunnel.visible = false; landArrow.visible = false; settings = false; clearHover();
+    boardDirty = true;                        // the whiteboard's copy goes back to its paper look
     flyTo(wf.step.view || Object.keys(lab.views)[0], true);
     resize();
   });
@@ -1638,24 +1689,29 @@ export function startLab(lab, opts = {}) {
     tickRopes(dt);
     if (held.size) tickHeld(dt);
     for (const s of spinning) s.o.rotation[s.prop[1]] += s.rate * dt;
+    if (boardDirty && (renderer.xr.isPresenting || wallBoard)) {
+      boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
+      boardTex.needsUpdate = true;
+      boardDirty = false;
+    }
     if (!renderer.xr.isPresenting) controls.update();
     else {
-      if (boardDirty) {
-        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
-        boardTex.needsUpdate = true;
-        boardDirty = false;
-      }
       if (ar.on && !ar.placed && ++ar.frames > 4) arPlace(false);
       tickSticks(dt);
       for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = (c.userData.grip ? 0.016 : 0.02) * (c.userData.model.squeeze.userData.side || 1); }
       if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
       if (xrFrame % 30 === 11) boardClear();          // you walked, or something moved: keep the board in front of things
-      dot.visible = false;
+      tickBoard(dt);
+      // each pointer stops where it meets the board, with a dot there: you can see what you are pointing at
       let lit = null;
-      for (const c of rays) {
-        const hit = boardHit(controllerRay(c));
-        if (hit) { dot.position.copy(hit.point); dot.visible = true; lit = hit.rect; break; }
-      }
+      rays.forEach((c, i) => {
+        const d = i ? dot2 : dot, beam = c.userData.beam;
+        const ray = controllerRay(c);
+        const hit = boardHit(ray);
+        d.visible = !!hit && beam.visible;
+        if (hit) { d.position.copy(hit.point); d.scale.setScalar(rig.scale.x); if (!lit && hit.rect && !hit.wall) lit = hit.rect; }
+        beam.scale.z = hit ? Math.max(0.02, hit.point.distanceTo(ray.origin) / rig.scale.x / 2.5) : 1;
+      });
       lightButton(lit);
       btnGlow.material.opacity = 0.2 + 0.08 * Math.sin(clock.elapsedTime * 5);
       tickTips();
@@ -1719,6 +1775,18 @@ export function startLab(lab, opts = {}) {
     if (a.kind === 'do') return a.actions.flatMap((x) => [].concat(x.target));
     return [];
   };
+  // What pulses under the pointer: only what can be worked. The parts the step in hand is about; in practice, where
+  // that would give the step away, any part the job uses at some point; and anything that can be picked up or
+  // turned. A bench top, a wall or a cabinet does not answer, so it does not light.
+  const routePicks = new Map();
+  function workable(pick) {
+    if (handled.has(pick) || stepPicks(wf.step).includes(pick)) return true;
+    const node = pickNodes(pick).find((n) => n.isGroup);
+    if (node && isHandy(node)) return true;
+    if (!wf.practice || !wf.route) return false;
+    if (!routePicks.has(wf.route.id)) routePicks.set(wf.route.id, new Set(wf.route.steps.flatMap((st) => { const a = st.act || {}; return a.kind === 'tap' ? [].concat(a.target) : a.kind === 'do' ? a.actions.flatMap((x) => [].concat(x.target)) : []; })));
+    return routePicks.get(wf.route.id).has(pick);
+  }
   let tagFrame = 0;
   const xrAim = [null, null];
   function tickTags() {
@@ -1727,7 +1795,7 @@ export function startLab(lab, opts = {}) {
       if (k === 0 || k === 4) { const c = rays[k / 4]; xrAim[k / 4] = held.has(c) || boardHit(controllerRay(c)) ? null : pickAlong(controllerRay(c), true); }
     }
     const want = new Set(stepPicks(wf.step));
-    if (kit) setHover(renderer.xr.isPresenting ? xrAim.filter(Boolean) : hoverPick ? [hoverPick] : []);
+    if (kit) setHover((renderer.xr.isPresenting ? xrAim.filter(Boolean) : hoverPick ? [hoverPick] : []).filter(workable));
     const pulse = 0.4 + 0.3 * Math.sin(clock.elapsedTime * 4.5);       // a soft, slow pulse: this is the one you are on
     for (const [m] of hovered) m.material.emissiveIntensity = pulse;
     if (renderer.xr.isPresenting) { for (const p of xrAim) if (p) want.add(p); } else if (hoverPick) want.add(hoverPick);
@@ -1742,8 +1810,8 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, tickFade, faded, keepSolid, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+  const xr = { rays, board, held, rig, opt, kit, tickFade, faded, keepSolid, workable, tickBoard, boardGoal, wallBoard: () => wallBoard, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
 }

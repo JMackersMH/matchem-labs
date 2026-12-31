@@ -245,7 +245,7 @@ export function room(p, { benchX = BENCH_X, deskX = DESK_X, deskZ = 0.25 } = {})
   p.box('roomBoardFace', [1.24, 0.8, 0.004], { in: 'roomBoard', at: [0, 0, 0.008], mat: 'white' });
   p.box('roomBoardTray', [0.9, 0.012, 0.05], { in: 'roomBoard', at: [0, -0.43, 0.03], mat: 'steel' });
   for (const [k, x, c] of [[0, -0.2, 'blue'], [1, -0.05, 'red'], [2, 0.1, 'green']]) p.cyl('roomBoardPen' + k, 0.008, 0.12, { in: 'roomBoard', at: [x, -0.416, 0.035], rot: [0, 0, 90], mat: c });
-  p.label('roomBoardRota', 'BOOKING THIS WEEK\nMon  ——  Tue  ——  Wed  FULL\nThu  am only   Fri  ——', [0.62, 0.2], { in: 'roomBoard', at: [-0.26, 0.22, 0.011], ink: '#1d3446', weight: 500 });
+  // (the left of the board is where the shell puts the step in hand)
   p.label('roomBoardNote', 'Log every session.\nLeave it as you found it.', [0.5, 0.14], { in: 'roomBoard', at: [0.3, -0.12, 0.011], ink: '#b02a2a', weight: 500 });
   p.box('roomBoardSheet', [0.21, 0.297, 0.001], { in: 'roomBoard', at: [0.42, 0.2, 0.011], mat: 'paper' });
   p.label('roomBoardSheetText', 'RISK ASSESSMENT\nread before use', [0.18, 0.06], { in: 'roomBoard', at: [0.42, 0.29, 0.012], ink: '#15191d', weight: 500 });
