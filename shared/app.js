@@ -10,7 +10,7 @@ import { MATS, UI, checkParts, deflicker } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -1006,6 +1006,7 @@ export function startLab(lab, opts = {}) {
     board.scale.setScalar(kit ? 1.25 : 1);
     board.position.copy(rig.worldToLocal(p.clone()));
     wrist = false;
+    boardTurned = false;
     boardDirty = true;
     boardWanted();
     boardGoal.set = false;
@@ -1036,6 +1037,7 @@ export function startLab(lab, opts = {}) {
   const probe = new THREE.Object3D();          // stands where the board is wanted while the lines of sight are tried
   rig.add(probe);
   const boardGoal = { pos: new THREE.Vector3(), scale: 1, set: false };     // where the board is gliding to
+  let boardTurned = false;        // the reader has set its angle by hand: it is theirs until the board is brought or placed afresh
   function boardClear() {
     if (wrist || board.parent !== rig || !boardWant.set || [...held.values()].some((h) => h.kind === 'board')) return 1;
     const head = headPos(), u = rig.scale.x, hM = BOARD_M * BOARD_H / BOARD_W;
@@ -1043,7 +1045,7 @@ export function startLab(lab, opts = {}) {
     probe.scale.setScalar(boardWant.scale);
     rig.updateMatrixWorld(true);
     const centre = probe.getWorldPosition(new THREE.Vector3());
-    probe.lookAt(head.x, head.y - 0.05 * u, head.z);
+    if (boardTurned) probe.quaternion.copy(board.quaternion); else probe.lookAt(head.x, head.y - 0.05 * u, head.z);
     probe.updateMatrixWorld(true);
     const dc = centre.distanceTo(head);
     let k = 1;
@@ -1071,7 +1073,7 @@ export function startLab(lab, opts = {}) {
     const head = headPos();
     board.parent.updateMatrixWorld(true);
     faceP.copy(board.position).applyMatrix4(board.parent.matrixWorld);
-    faceM.lookAt(new THREE.Vector3(head.x, head.y - 0.05 * rig.scale.x, head.z), faceP, UP);
+    faceM.lookAt(new THREE.Vector3(head.x, faceP.y, head.z), faceP, UP);       // turned towards the reader, and upright
     faceQ.setFromRotationMatrix(faceM);
     faceQ.premultiply(board.parent.getWorldQuaternion(invQ).invert());
     board.quaternion.slerp(faceQ, rate);
@@ -1084,7 +1086,7 @@ export function startLab(lab, opts = {}) {
       board.position.lerp(boardGoal.pos, a);
       board.scale.setScalar(board.scale.x + (boardGoal.scale - board.scale.x) * a);
     }
-    boardFace(1 - Math.exp(-dt * (dragged ? 9 : 6)));
+    if (!dragged && !boardTurned) boardFace(1 - Math.exp(-dt * 6));       // until its angle has been set by hand, it faces the reader
   }
   function boardToWrist() {
     const off = kit && opt.hand === 'left' ? 'right' : 'left';
@@ -1117,6 +1119,7 @@ export function startLab(lab, opts = {}) {
       board.position.copy(rig.worldToLocal(p.clone()));
       boardWanted();
       boardGoal.set = false;
+      boardTurned = false;
     }
     boardInRoom();
   }
@@ -1480,7 +1483,8 @@ export function startLab(lab, opts = {}) {
     c.updateMatrixWorld(true);
     board.updateMatrixWorld(true);
     // held by a point out along the hand, not rigidly: the hand's small tremors and twists are not passed on to it
-    hold(c, { kind: 'board', arm: c.worldToLocal(board.getWorldPosition(new THREE.Vector3())) });
+    const ref = c.getWorldQuaternion(new THREE.Quaternion());
+    hold(c, { kind: 'board', arm: c.worldToLocal(board.getWorldPosition(new THREE.Vector3())), ref, rel: ref.clone().invert().multiply(board.getWorldQuaternion(new THREE.Quaternion())) });
     boardDirty = true;
   }
   function fire(c, h) {
@@ -1495,7 +1499,7 @@ export function startLab(lab, opts = {}) {
     if (!h) return;
     held.delete(c);
     if (h.kind === 'lab') return;
-    if (h.kind === 'board') { boardPlaced = true; boardDirty = true; boardWanted(); boardGoal.pos.copy(board.position); boardGoal.scale = board.scale.x; boardInRoom(); return; }
+    if (h.kind === 'board') { boardPlaced = true; boardTurned = true; boardDirty = true; boardWanted(); boardGoal.pos.copy(board.position); boardGoal.scale = board.scale.x; boardInRoom(); return; }
     if (h.kind !== 'part') return;
     if (!h.fired) sfx('drop');
     const g = h.x && h.x.gesture;
@@ -1523,6 +1527,7 @@ export function startLab(lab, opts = {}) {
     gm.decompose(o.position, o.quaternion, gs);
     o.scale.copy(s);
   }
+  const bq = new THREE.Quaternion(), bn = new THREE.Vector3(), ZERO = new THREE.Vector3();
   function tickHeld(dt = 1 / 72) {
     for (const [c, h] of held) {
       if (h.kind === 'turn') {
@@ -1533,8 +1538,22 @@ export function startLab(lab, opts = {}) {
         continue;
       }
       if (h.kind === 'board') {
-        const want = rig.worldToLocal(c.localToWorld(h.arm.clone()));
-        board.position.lerp(want, 1 - Math.exp(-dt * 10));
+        // The hand's direction is read through a small window: turns of less than 3.5 degrees from where it last
+        // settled are ignored (tremor), larger ones are followed. Position and angle both hang off that.
+        c.getWorldQuaternion(bq);
+        h.ref.slerp(bq, followPast(h.ref.angleTo(bq), 3.5 * DEG));
+        const want = c.getWorldPosition(new THREE.Vector3()).add(h.arm.clone().multiplyScalar(rig.scale.x).applyQuaternion(h.ref));
+        board.position.lerp(rig.worldToLocal(want), 1 - Math.exp(-dt * 10));
+        // its angle is the hand's, with a soft snap to upright when held close to upright
+        bq.copy(h.ref).multiply(h.rel);
+        bn.set(0, 0, 1).applyQuaternion(bq);
+        if (Math.abs(bn.y) < 0.9) {
+          faceM.lookAt(bn.setY(0).normalize(), ZERO, UP);
+          faceQ.setFromRotationMatrix(faceM);
+          bq.slerp(faceQ, uprightPull(bq.angleTo(faceQ)));
+        }
+        bq.premultiply(board.parent.getWorldQuaternion(invQ).invert());
+        board.quaternion.slerp(bq, 1 - Math.exp(-dt * 12));
         continue;
       }
       if (h.kind === 'lab') { arDragTick(c, h); continue; }

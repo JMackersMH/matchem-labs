@@ -105,3 +105,17 @@ export function arDrag(P0, phi0, c0, c, dpsi = 0, lift = false) {
   const d = rotY([P0[0] - c0[0], 0, P0[2] - c0[2]], dpsi);
   return { P: [c[0] + d[0], lift ? P0[1] + c[1] - c0[1] : P0[1], c[2] + d[2]], phi: phi0 + dpsi };
 }
+
+// ---- turning the board by hand, without passing on the hand's tremor
+// A small window in which turning is ignored: the board's reference direction only follows the hand once the hand
+// has turned more than `dead` away from it, and then trails it by exactly that much. Returns how far (0..1) to
+// move the reference towards the hand this frame.
+export const followPast = (angle, dead) => (angle > dead ? (angle - dead) / angle : 0);
+// A soft snap to upright: held within `full` of vertical the board is simply vertical; out to `none` the pull
+// fades away smoothly; beyond that the angle is entirely yours. Returns the pull (1 = upright, 0 = as held).
+export function uprightPull(tilt, full = 4 * Math.PI / 180, none = 12 * Math.PI / 180) {
+  if (tilt <= full) return 1;
+  if (tilt >= none) return 0;
+  const t = (tilt - full) / (none - full);
+  return 1 - t * t * (3 - 2 * t);
+}
