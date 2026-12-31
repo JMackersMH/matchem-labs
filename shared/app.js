@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { MATS, UI, checkParts } from './parts.js';
+import { MATS, UI, checkParts, deflicker } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
@@ -31,6 +31,7 @@ function theme(set) {
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export function startLab(lab, opts = {}) {
+  deflicker(lab.parts);        // faces that share a plane are drawn a hair apart, or they flicker
   const problems = [...checkParts(lab.parts), ...checkLab(lab)];
   if (problems.length) console.error('[lab] ' + problems.join('\n[lab] '));
 
@@ -746,7 +747,8 @@ export function startLab(lab, opts = {}) {
       const [, what, key, val] = id.split(':');
       if (what === 'settings') settings = !settings;
       if (what === 'set') {
-        opt[key] = key === 'blink' || key === 'sound' || key === 'seated' ? val === '1' : val;
+        opt[key] = key === 'blink' || key === 'sound' || key === 'seated' || key === 'tips' ? val === '1' : val;
+        if (key === 'sharp') sharpen();
         if (key === 'seated') rig.position.y = floorY();
         if (key === 'hand') { if (wrist) boardToWrist(); else boardHere(); }
       }
@@ -887,9 +889,13 @@ export function startLab(lab, opts = {}) {
   let boardHits = [], boardDirty = true, boardNote = null, boardPlaced = false, wrist = false, stoodAt = null, settings = false;
   // ---- the headset kit: comfort and convenience, on for the labs that ask for it (lab.xrKit) while it is tried out
   const kit = !!lab.xrKit;
-  const opt = { move: 'teleport', turn: 'snap', blink: true, seated: false, height: 0, hand: 'right', sound: true };
+  const opt = { move: 'teleport', turn: 'snap', blink: true, seated: false, height: 0, hand: 'right', sound: true, board: 'light', tips: true, sharp: 'high' };
   try { Object.assign(opt, JSON.parse(localStorage.getItem('vd-xr') || '{}')); } catch (e) { /* no storage here */ }
   const saveOpt = () => { try { localStorage.setItem('vd-xr', JSON.stringify(opt)); } catch (e) { /* no storage here */ } };
+  // How finely the headset draws. Its usual setting is below what its screens can show, which is what makes small
+  // text soft; "high" draws about twice the pixels. It can only be changed between visits to the headset.
+  const sharpen = () => { try { if (!renderer.xr.isPresenting) renderer.xr.setFramebufferScaleFactor(kit && opt.sharp === 'high' ? 1.4 : 1); } catch (e) { /* not on this browser */ } };
+  sharpen();
   const floorY = () => (kit ? opt.height + (opt.seated ? 0.4 : 0) : 0);
   const stations = [[['hood', 'machine', 'overview'].find((v) => lab.views[v]), 'Instrument'], ['bench', 'Bench'], ['pc', 'PC']].filter(([v]) => v && lab.views[v]);
   const boardSide = () => (kit && opt.hand === 'left' ? -1 : 1);     // the board keeps to the side of the hand you do not work with
@@ -1004,8 +1010,20 @@ export function startLab(lab, opts = {}) {
     boardInRoom();
   }
 
+  // the button on the board that a pointer rests on is lit
+  const btnGlow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#007DB8', transparent: true, opacity: 0.22, depthTest: false, depthWrite: false, toneMapped: false }));
+  btnGlow.renderOrder = 1000;
+  btnGlow.visible = false;
+  board.add(btnGlow);
+  function lightButton(r) {
+    btnGlow.visible = !!r;
+    if (!r) return;
+    const hM = BOARD_M * BOARD_H / BOARD_W;
+    btnGlow.position.set(((r.x + r.w / 2) / BOARD_W - 0.5) * BOARD_M, (0.5 - (r.y + r.h / 2) / BOARD_H) * hM, 0.0005);
+    btnGlow.scale.set(r.w / BOARD_W * BOARD_M, r.h / BOARD_H * hM, 1);
+  }
   const rays = [];
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.009, 14, 10), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
   dot.renderOrder = 12;
   dot.visible = false;
   scene.add(dot);
@@ -1185,7 +1203,10 @@ export function startLab(lab, opts = {}) {
 
   for (let i = 0; i < 2; i++) {
     const c = renderer.xr.getController(i);
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -2.5)]), new THREE.LineBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.7 }));
+    const beam = new THREE.CylinderGeometry(0.0012, 0.0032, 2.5, 8, 1, true);
+    beam.rotateX(-Math.PI / 2);
+    beam.translate(0, 0, -1.25);
+    const line = new THREE.Mesh(beam, new THREE.MeshBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.85 }));
     c.add(line);
     rig.add(c);
     if (kit) {
@@ -1202,10 +1223,33 @@ export function startLab(lab, opts = {}) {
       trig.position.set(0, -0.012, -0.04);
       const squeeze = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.03, 0.02), pale);
       squeeze.position.set(0.02, -0.03, 0.02);
-      grip.add(body, head, stick, trig, squeeze);
+      const face1 = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.004, 12), pale), face2 = face1.clone();
+      face1.position.set(-0.011, 0.021, 0.004); face1.rotation.x = 0.35;
+      face2.position.set(0.011, 0.024, -0.002); face2.rotation.x = 0.35;
+      grip.add(body, head, stick, trig, squeeze, face1, face2);
+      // what each button does, in a word, beside it (Settings can turn these off)
+      const tips = new THREE.Group();
+      const tip = (name, text, x, y, z) => {
+        const w = 0.012 + 0.0062 * text.length, h = 0.013;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), labelMaterial({ id: 'tip:' + i + name, text, size: [w, h], ink: '#ffffff', bg: '#262b30', lit: true }));
+        m.material.depthTest = false;
+        m.renderOrder = 998;
+        m.position.set(x, y, z);
+        m.userData.x = x;
+        tips.add(m);
+        return m;
+      };
+      tip('trigger', 'Press', 0, -0.03, -0.085);
+      tip('grip', 'Grab · turn', 0.07, -0.04, 0.03);
+      tip('stick', 'Move', 0, 0.07, -0.03);
+      tip('a', 'Menu', -0.05, 0.05, 0.03);
+      tip('b', 'Hide', 0.055, 0.055, -0.005);
+      grip.add(tips);
+      c.userData.tips = tips;
       grip.traverse((o) => { o.castShadow = false; });
       rig.add(grip);
       c.userData.model = { grip, trig, squeeze };
+      grip.traverse((o) => { o.castShadow = false; });
     }
     Object.assign(c.userData, { trigger: false, grip: false, hand: '', isHand: false, pad: null, tap: null });
     const what = () => intent({ trigger: c.userData.trigger, grip: c.userData.grip, hand: c.userData.isHand });
@@ -1242,7 +1286,13 @@ export function startLab(lab, opts = {}) {
       c.userData.pad = src.gamepad || null;
       c.userData.hand = src.handedness || '';
       c.userData.isHand = !!src.hand;
-      if (c.userData.model) c.userData.model.grip.visible = !src.hand;
+      if (c.userData.model) {
+        c.userData.model.grip.visible = !src.hand;
+        // the grip button and its label sit on the outside of each hand
+        const side = src.handedness === 'left' ? -1 : 1;
+        c.userData.model.squeeze.userData.side = side;
+        for (const m of c.userData.tips.children) m.position.x = m.userData.x * side;
+      }
       line.visible = src.targetRayMode !== 'gaze';
     });
     c.addEventListener('disconnected', () => { release(c); Object.assign(c.userData, { trigger: false, grip: false, pad: null, tap: null, aim: false }); });
@@ -1378,6 +1428,19 @@ export function startLab(lab, opts = {}) {
     }
   }
 
+  // the button labels turn to face the reader, and hide while a hand is busy holding something
+  const tipQ = new THREE.Quaternion(), tipC = new THREE.Quaternion();
+  function tickTips() {
+    camera.getWorldQuaternion(tipC);
+    for (const c of rays) {
+      const t = c.userData.tips;
+      if (!t) continue;
+      t.visible = kit && opt.tips && !held.has(c);
+      if (!t.visible) continue;
+      t.getWorldQuaternion(tipQ).invert();
+      for (const m of t.children) m.quaternion.copy(tipQ).multiply(tipC);
+    }
+  }
   const m4 = new THREE.Matrix4();
   function controllerRay(c) {
     c.updateMatrixWorld(true);
@@ -1394,13 +1457,14 @@ export function startLab(lab, opts = {}) {
     if (!h) return null;
     const x = h.uv.x * BOARD_W, y = (1 - h.uv.y) * BOARD_H;
     const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
-    return { id: b ? b.id : null, point: h.point, bar: y <= BOARD_BAR };
+    return { id: b ? b.id : null, rect: b || null, point: h.point, bar: y <= BOARD_BAR };
   }
   renderer.xr.addEventListener('sessionstart', () => {
     // a headset draws everything twice at a high frame rate: the lacquer layer is dropped there, glass keeps its shine
     for (const [k, m] of matCache) if (m.isMeshPhysicalMaterial && !(MATS[k.split('|')[0]] || {}).glassy) { m.userData.coat = m.clearcoat; m.clearcoat = 0; }
     renderer.shadowMap.autoUpdate = false;    // shadows stay, but their map is redrawn a few times a second, not every frame
     controls.enabled = false;
+    camera.near = 0.06;                       // nothing is held closer than this, and distant faces sort far more cleanly
     board.visible = true;
     camera.position.set(0, 0, 0);
     camera.rotation.set(0, 0, 0);
@@ -1424,6 +1488,8 @@ export function startLab(lab, opts = {}) {
     for (const m of matCache.values()) if (m.userData.coat != null) m.clearcoat = m.userData.coat;
     for (const c of [...held.keys()]) release(c);
     camera.layers.disable(ENV_LAYER);
+    camera.near = 0.02; camera.updateProjectionMatrix();
+    sharpen();
     renderer.shadowMap.autoUpdate = true;
     envSoon(300);
     controls.enabled = true;
@@ -1490,19 +1556,23 @@ export function startLab(lab, opts = {}) {
     if (!renderer.xr.isPresenting) controls.update();
     else {
       if (boardDirty) {
-        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
+        boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
         boardTex.needsUpdate = true;
         boardDirty = false;
       }
       if (ar.on && !ar.placed && ++ar.frames > 4) arPlace(false);
       tickSticks(dt);
-      for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = c.userData.grip ? 0.016 : 0.02; }
+      for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = (c.userData.grip ? 0.016 : 0.02) * (c.userData.model.squeeze.userData.side || 1); }
       if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
       dot.visible = false;
+      let lit = null;
       for (const c of rays) {
         const hit = boardHit(controllerRay(c));
-        if (hit) { dot.position.copy(hit.point); dot.visible = true; break; }
+        if (hit) { dot.position.copy(hit.point); dot.visible = true; lit = hit.rect; break; }
       }
+      lightButton(lit);
+      btnGlow.material.opacity = 0.2 + 0.08 * Math.sin(clock.elapsedTime * 5);
+      tickTips();
     }
     tickTags();
     scene.updateMatrixWorld();
@@ -1560,7 +1630,9 @@ export function startLab(lab, opts = {}) {
       if (k === 0 || k === 4) { const c = rays[k / 4]; xrAim[k / 4] = held.has(c) || boardHit(controllerRay(c)) ? null : pickAlong(controllerRay(c), true); }
     }
     const want = new Set(stepPicks(wf.step));
-    if (kit && renderer.xr.isPresenting) setHover(xrAim.filter(Boolean)); else if (hovered.length) clearHover();
+    if (kit) setHover(renderer.xr.isPresenting ? xrAim.filter(Boolean) : hoverPick ? [hoverPick] : []);
+    const pulse = 0.4 + 0.3 * Math.sin(clock.elapsedTime * 4.5);       // a soft, slow pulse: this is the one you are on
+    for (const [m] of hovered) m.material.emissiveIntensity = pulse;
     if (renderer.xr.isPresenting) { for (const p of xrAim) if (p) want.add(p); } else if (hoverPick) want.add(hoverPick);
     camera.getWorldQuaternion(cq);
     for (const t of tags) {
@@ -1573,8 +1645,8 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+  const xr = { rays, board, held, rig, opt, kit, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
 }

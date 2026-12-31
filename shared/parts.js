@@ -8,8 +8,61 @@
 // One palette for every lab. The first colours are the board's own (from the native XR lab's ui.gd).
 export const UI = {
   ink: '#E8ECF4', dim: '#8C95AB', panel: '#10172A', head: '#151C2E', warn: '#E8801A', open: '#C9D1E2',
-  gold: '#42B8FF', btn: '#1B2338', btnHot: '#0F3349', btnOff: '#151C2E', bad: '#E8801A', rule: '#2A3350', action: '#007DB8',
+  gold: '#42B8FF', btn: '#1B2338', btnHot: '#0F3349', btnOff: '#151C2E', bad: '#E8801A', rule: '#2A3350', action: '#007DB8', off: '#6B7794',
 };
+// the same roles on the design system's light surface, for a headset board that reads like paper
+export const UI_LIGHT = {
+  ink: '#1E1C19', dim: '#6E685E', panel: '#FBFAF7', head: '#EFEBE3', warn: '#B45F0A', open: '#3A362F',
+  gold: '#007DB8', btn: '#FFFFFF', btnHot: '#E1F1FC', btnOff: '#EFEBE3', bad: '#B45F0A', rule: '#CFC9BE', action: '#007DB8', off: '#8F897E',
+};
+
+// Two boxes whose faces lie in exactly the same plane flicker where they overlap: the graphics card cannot tell
+// which is in front. This finds every such pair among the boxes that are not turned (nor inside anything turned
+// or scaled), and draws the smaller box's face in by a fraction of a millimetre. Returns how many faces it moved.
+export function coplanar(parts) {
+  const by = new Map(parts.map((p) => [p.id, p]));
+  const boxes = [];
+  for (const p of parts) {
+    if (p.shape !== 'box' && p.shape !== 'rbox') continue;
+    let at = [...(p.at || [0, 0, 0])], skip = !!(p.rot && p.rot.some((v) => v)) || p.scale != null, q = by.get(p.in);
+    while (q && !skip) { if ((q.rot && q.rot.some((v) => v)) || q.scale != null) skip = true; at = at.map((v, i) => v + (q.at || [0, 0, 0])[i]); q = by.get(q.in); }
+    if (skip) continue;
+    boxes.push({ p, min: at.map((v, i) => v - p.size[i] / 2), max: at.map((v, i) => v + p.size[i] / 2) });
+  }
+  const out = [];
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    for (let ax = 0; ax < 3; ax++) {
+      const o = [0, 1, 2].filter((k) => k !== ax);
+      if (Math.min(a.max[o[0]], b.max[o[0]]) - Math.max(a.min[o[0]], b.min[o[0]]) < 0.003) continue;
+      if (Math.min(a.max[o[1]], b.max[o[1]]) - Math.max(a.min[o[1]], b.min[o[1]]) < 0.003) continue;
+      for (const side of ['max', 'min']) if (Math.abs(a[side][ax] - b[side][ax]) < 0.0002) out.push({ a: a.p, b: b.p, ax, side });
+    }
+  }
+  return out;
+}
+export function deflicker(parts) {
+  let moved = 0;
+  const vol = (p) => p.size[0] * p.size[1] * p.size[2];
+  for (let pass = 0; pass < 4; pass++) {
+    const pairs = coplanar(parts);
+    if (!pairs.length) break;
+    const done = new Set();
+    for (const { a, b, ax, side } of pairs) {
+      const p = vol(a) <= vol(b) ? a : b;                 // the smaller one gives way
+      const key = p.id + ax + side;
+      if (done.has(key)) continue;
+      done.add(key);
+      const e = 0.0005 + 0.0002 * ((moved + pass) % 4);   // not always by the same amount, or two would meet again
+      p.size = [...p.size];
+      p.at = [...(p.at || [0, 0, 0])];
+      if (p.size[ax] < 0.004) p.at[ax] += side === 'max' ? e : -e;      // a thin strip or plate stands proud instead
+      else { p.size[ax] -= e; p.at[ax] += side === 'max' ? -e / 2 : e / 2; }
+      moved++;
+    }
+  }
+  return moved;
+}
 
 export const MATS = {
   floor: { color: '#59626b', rough: 0.55, coat: 0.25 },
