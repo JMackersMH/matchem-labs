@@ -551,11 +551,24 @@ export function startLab(lab, opts = {}) {
   // (Each part is tested in its own frame, so a long thin thing at an angle is not mistaken for a big box.)
   const faded = [], fadeMats = new Map(), fadeV = new THREE.Vector3(), fadeS = new THREE.Vector3();
   function unfade() { for (const [m, own] of faded) m.material = own; faded.length = 0; }
+  // What stays solid however close your head comes: anything a step has you carry, pour, shake, pull or turn, and
+  // anything small enough to pick up (a vial, a flask, a spatula, a dewar, a tap).
+  const handled = new Set();
+  for (const r of lab.routes) for (const st of [...lab.intro, ...r.steps]) for (const x of ((st.act || {}).actions || [])) if (x.gesture) for (const t of [].concat(x.target, x.over || [])) handled.add(t);
+  function keepSolid(m) {
+    const pick = pickOf(m);
+    if (!pick) return false;
+    if (handled.has(pick)) return true;
+    const node = pickNodes(pick).find((n) => n.isGroup);
+    return !!node && isHandy(node);
+  }
   function tickFade() {
     const head = camera.getWorldPosition(new THREE.Vector3());
     const inside = [];
     for (const m of meshesShown()) {
       if (m.userData.rope) continue;
+      if (m.userData.keep == null) m.userData.keep = keepSolid(m);
+      if (m.userData.keep) continue;                 // something you reach for and pick up never fades as you lean in
       const g = m.geometry;
       if (!g.boundingBox) g.computeBoundingBox();
       m.getWorldScale(fadeS);
@@ -1646,6 +1659,16 @@ export function startLab(lab, opts = {}) {
       lightButton(lit);
       btnGlow.material.opacity = 0.2 + 0.08 * Math.sin(clock.elapsedTime * 5);
       tickTips();
+      // the board thins out as your head nears it, so it never blocks the view of what is behind it up close
+      {
+        const hM = BOARD_M * BOARD_H / BOARD_W;
+        board.worldToLocal(fadeV.copy(headPos()));
+        const dx = Math.max(0, Math.abs(fadeV.x) - BOARD_M / 2), dy = Math.max(0, Math.abs(fadeV.y) - hM / 2);
+        const d = Math.hypot(dx, dy, fadeV.z) * board.scale.x;                 // metres from the head to the nearest point of the board
+        const [d0, d1] = wrist ? [0.1, 0.24] : [0.14, 0.4];                   // faintest at d0 and nearer, solid from d1 out
+        const t = Math.min(1, Math.max(0, (d - d0) / (d1 - d0)));
+        board.material.opacity = 0.1 + 0.9 * t * t * (3 - 2 * t);
+      }
     }
     tickTags();
     if (++fadeFrame % 4 === 0) tickFade();
@@ -1719,7 +1742,7 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, tickFade, faded, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+  const xr = { rays, board, held, rig, opt, kit, tickFade, faded, keepSolid, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
     drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
