@@ -545,7 +545,41 @@ export function startLab(lab, opts = {}) {
   // in a headset, what a controller is aimed at lights up a little before you press or grab it
   const hovered = [], hoverMats = new Map();
   let hoverKey = '';
-  function clearHover() { for (const [m, own] of hovered) m.material = own; hovered.length = 0; hoverKey = ''; }
+  function clearHover() { unfade(); for (const [m, own] of hovered) m.material = own; hovered.length = 0; hoverKey = ''; }
+  // ---- seeing through what your head is in. Lean or walk into a cabinet, a bench or a flask and, instead of the
+  // inside of its walls cutting across your view, it turns to a faint ghost of itself until you are out again.
+  // (Each part is tested in its own frame, so a long thin thing at an angle is not mistaken for a big box.)
+  const faded = [], fadeMats = new Map(), fadeV = new THREE.Vector3(), fadeS = new THREE.Vector3();
+  function unfade() { for (const [m, own] of faded) m.material = own; faded.length = 0; }
+  function tickFade() {
+    const head = camera.getWorldPosition(new THREE.Vector3());
+    const inside = [];
+    for (const m of meshesShown()) {
+      if (m.userData.rope) continue;
+      const g = m.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      m.getWorldScale(fadeS);
+      const pad = 0.07;                              // a little before the head is truly inside: the view's near edge gets there first
+      m.worldToLocal(fadeV.copy(head));
+      const b = g.boundingBox;
+      if (fadeV.x > b.min.x - pad / fadeS.x && fadeV.x < b.max.x + pad / fadeS.x && fadeV.y > b.min.y - pad / fadeS.y && fadeV.y < b.max.y + pad / fadeS.y
+        && fadeV.z > b.min.z - pad / fadeS.z && fadeV.z < b.max.z + pad / fadeS.z) inside.push(m);
+    }
+    if (inside.length === faded.length && inside.every((m, i) => faded[i] && faded[i][0] === m)) return;
+    unfade();
+    for (const m of inside) {
+      const own = m.material;
+      if (!fadeMats.has(own)) {
+        const g = own.clone();
+        g.transparent = true; g.opacity = Math.min(own.opacity, 0.14); g.depthWrite = false; g.side = THREE.DoubleSide;
+        if (g.isMeshPhysicalMaterial) g.clearcoat = 0;
+        fadeMats.set(own, g);
+      }
+      faded.push([m, own]);
+      m.material = fadeMats.get(own);
+    }
+  }
+  let fadeFrame = 0;
   function setHover(picks) {
     const key = picks.join('|');
     if (key === hoverKey) return;
@@ -1614,6 +1648,7 @@ export function startLab(lab, opts = {}) {
       tickTips();
     }
     tickTags();
+    if (++fadeFrame % 4 === 0) tickFade();
     scene.updateMatrixWorld();
     updateMarks(clock.elapsedTime);
     renderer.render(scene, camera);
@@ -1684,7 +1719,7 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+  const xr = { rays, board, held, rig, opt, kit, tickFade, faded, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
     drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
