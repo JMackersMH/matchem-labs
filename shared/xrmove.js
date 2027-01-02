@@ -130,3 +130,21 @@ export function steady(diff, slow, fast, dt = 1 / 72, least = 0.14) {
   const a = least + (1 - least) * t * t * (3 - 2 * t);
   return 1 - Math.pow(1 - a, dt * 72);           // the same feel at 72, 90 or 120 frames a second
 }
+
+// ---- controller labels that keep out of the way
+// Is the wearer looking at a thing? head and at are points, fwd the unit direction the head faces. True when the
+// thing is within `reach` metres and within `cone` radians of straight ahead.
+export function lookingAt(head, fwd, at, cone = 22 * Math.PI / 180, reach = 0.9) {
+  const d = [at[0] - head[0], at[1] - head[1], at[2] - head[2]], len = Math.hypot(...d);
+  if (len < 1e-6 || len > reach) return false;
+  return (d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2]) / len >= Math.cos(cone);
+}
+// Which of a controller's buttons a finger is on, by the label's name. A standard controller reports a touch for
+// the trigger, stick and face buttons before they are pressed; a light squeeze stands for a touch on the grip.
+const TIP_BUTTON = { trigger: 0, grip: 1, stick: 3, a: 4, b: 5 };
+export function fingerOn(name, pad) {
+  if (!pad || !pad.buttons) return false;
+  const b = pad.buttons[TIP_BUTTON[name]];
+  if (b && (b.touched || b.pressed || b.value > 0.05)) return true;
+  return name === 'stick' && !!pad.axes && Math.hypot(pad.axes[2] || 0, pad.axes[3] || 0) > 0.15;
+}

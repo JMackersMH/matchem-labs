@@ -10,7 +10,7 @@ import { MATS, UI, checkParts, deflicker, BOARD_COPY } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -1458,6 +1458,8 @@ export function startLab(lab, opts = {}) {
         const w = 0.009 + 0.0048 * text.length, h = 0.01;
         const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), labelMaterial({ id: 'tip:' + i + name, text, size: [w, h], ink: '#ffffff', bg: '#262b30', lit: true }));
         m.material.depthTest = false;
+        m.material.transparent = true;
+        m.material.opacity = 0;
         m.renderOrder = 998;
         m.position.set(x, y, z);
         m.userData.x = x;
@@ -1700,7 +1702,7 @@ export function startLab(lab, opts = {}) {
     }
   }
   // the button labels turn to face the reader, and hide while a hand is busy holding something
-  const tipQ = new THREE.Quaternion(), tipC = new THREE.Quaternion();
+  const tipQ = new THREE.Quaternion(), tipC = new THREE.Quaternion(), tipV = new THREE.Vector3(), tipP = new THREE.Vector3();
   function tickTips() {
     camera.getWorldQuaternion(tipC);
     for (const c of rays) {
@@ -1708,8 +1710,16 @@ export function startLab(lab, opts = {}) {
       if (!t) continue;
       t.visible = kit && opt.tips && !held.has(c);
       if (!t.visible) continue;
+      // A label shows only for a button a finger is resting on, and only while the wearer is looking at that
+      // controller: the rest of the time the hands are bare. It fades in and out.
+      const looked = lookingAt(headPos().toArray(), camera.getWorldDirection(tipV).toArray(), t.getWorldPosition(tipP).toArray(), 22 * DEG, 0.9 * rig.scale.x);
       t.getWorldQuaternion(tipQ).invert();
-      for (const m of t.children) m.quaternion.copy(tipQ).multiply(tipC);
+      for (const m of t.children) {
+        const want = looked && fingerOn(m.userData.name, c.userData.pad) ? 1 : 0;
+        m.material.opacity += (want - m.material.opacity) * 0.25;
+        m.visible = m.material.opacity > 0.03;
+        if (m.visible) m.quaternion.copy(tipQ).multiply(tipC);
+      }
     }
   }
   // Each frame the shown pointer and controller close some of the gap to the tracked pose: little when the hand is

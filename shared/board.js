@@ -230,7 +230,7 @@ function drawSettings(ctx, xr, hits) {
     row('Main hand', 'Board goes on the other wrist.', [['xr:set:hand:right', 'Right', o.hand === 'right'], ['xr:set:hand:left', 'Left', o.hand === 'left']], true);
     row('Sounds', 'Clicks, grabs and jumps.', [['xr:set:sound:1', 'On', o.sound], ['xr:set:sound:0', 'Off', !o.sound]], true);
     row('Board', 'Light or dark.', [['xr:set:board:light', 'Light', o.board === 'light'], ['xr:set:board:dark', 'Dark', o.board !== 'light']], true);
-    row('Button labels', 'Names beside the buttons.', [['xr:set:tips:1', 'On', o.tips], ['xr:set:tips:0', 'Off', !o.tips]], true);
+    row('Button labels', 'Look at a hand, touch a button.', [['xr:set:tips:1', 'On', o.tips], ['xr:set:tips:0', 'Off', !o.tips]], true);
     row('Sharpness', 'From the next time you enter.', [['xr:set:sharp:standard', 'Standard', o.sharp !== 'high'], ['xr:set:sharp:high', 'High', o.sharp === 'high']], true);
   };
   const foot = (text) => {
