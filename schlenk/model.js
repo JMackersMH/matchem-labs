@@ -118,12 +118,15 @@ export function buildModel() {
   // the supply regulator, inside the hood where the gas line comes through the wall
   p.group('regulator', { at: [-0.73, YT, ZG], pick: 'regulator' });
   p.cyl('regulatorBody', 0.022, 0.04, { in: 'regulator', rot: [0, 0, 90], mat: 'brass' });
-  p.cyl('regulatorKnob', 0.018, 0.03, { in: 'regulator', at: [0, 0, 0.03], rot: [90, 0, 0], mat: 'dark' });
+  // the knob is a group whose own z is its spindle, so that turning it turns it and does not tip it over; the white
+  // bar on its face goes round with it
+  p.group('regulatorKnob', { in: 'regulator', at: [0, 0, 0.03] });
+  p.cyl('regulatorKnobBody', 0.018, 0.03, { in: 'regulatorKnob', rot: [90, 0, 0], mat: 'dark' });
   p.cyl('regulatorDial', 0.026, 0.012, { in: 'regulator', at: [0, 0.045, 0.01], rot: [90, 0, 0], mat: 'gunmetal' });
   p.cyl('regulatorFace', 0.023, 0.002, { in: 'regulator', at: [0, 0.045, 0.0165], rot: [90, 0, 0], mat: 'white' });
   p.group('regNeedle', { in: 'regulator', at: [0, 0.045, 0.018], rot: [0, 0, 120] });
   p.box('regNeedleHand', [0.002, 0.018, 0.001], { in: 'regNeedle', at: [0, 0.009, 0], mat: 'red' });
-  p.box('regulatorGrip', [0.004, 0.03, 0.004], { in: 'regulator', at: [0, 0, 0.046], mat: 'white' });
+  p.box('regulatorGrip', [0.004, 0.03, 0.004], { in: 'regulatorKnob', at: [0, 0, 0.016], mat: 'white' });
   p.label('regRead', '0.0 bar', [0.07, 0.028], { in: 'regulator', at: [0, 0.095, 0.012], ink: '#9dffb0', bg: '#0b1218', lit: true });
   // the pump's switch, on the front of the hood
   p.group('pumpSwitch', { at: [0.8, S + 0.45, 0.205], pick: 'pumpSwitch' });
@@ -320,7 +323,7 @@ export const POSES = {
   dewarFilled: { dewarLn2: { show: true, at: [0, 0.21, 0], secs: 1.4 }, wisp0: { show: true, loop: { axis: 'y', by: 0.07, secs: 2.6 } }, wisp1: { show: true, loop: { axis: 'y', by: 0.07, secs: 2.6, phase: 0.33 } }, wisp2: { show: true, loop: { axis: 'y', by: 0.07, secs: 2.6, phase: 0.66 } } },
   pumpRunning: { pumpLamp: { show: true }, pumpRocker: { rot: [-18, 0, 0] }, pumpFan: { spin: ['y', 6] } },
   pumpStopped: { pumpLamp: { show: false }, pumpRocker: { rot: [18, 0, 0] }, pumpFan: { spin: 0 } },
-  supplyOn: { regNeedle: { rot: [0, 0, -40] }, regulatorKnob: { rot: [90, 0, 120] } },
+  supplyOn: { regNeedle: { rot: [0, 0, -40] }, regulatorKnob: { rot: [0, 0, -120] } },      // clockwise, seen from the front, raises the pressure
   crackF1: { flaskArmKey: { rot: [30, 0, 0] } }, crackF2: { flaskArmKey: { rot: [60, 0, 0] } }, crackF3: { flaskArmKey: { rot: [90, 0, 0] } },
   crackD1: { adapterKnob: { rot: [30, 0, 0] } }, crackD2: { adapterKnob: { rot: [60, 0, 0] } }, crackD3: { adapterKnob: { rot: [90, 0, 0] } },
   donorTapOpen: { donorArmKey: { rot: [90, 0, 0] } },

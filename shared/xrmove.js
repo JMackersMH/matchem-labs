@@ -181,3 +181,54 @@ export function methodPage(steps, now, page, per = 12) {
   const at = page == null ? Math.floor(Math.max(0, now) / per) : Math.min(pages - 1, Math.max(0, page));
   return { page: at, pages, rows: steps.slice(at * per, at * per + per) };
 }
+
+// ---- turning a tap with the wrist
+// Rotations here are a part's three angles in radians, applied as the shell applies them (x, then y, then z, each
+// about the part's own turned axes), or quaternions as [x, y, z, w].
+export function eulerQuat([x, y, z]) {
+  const c1 = Math.cos(x / 2), c2 = Math.cos(y / 2), c3 = Math.cos(z / 2), s1 = Math.sin(x / 2), s2 = Math.sin(y / 2), s3 = Math.sin(z / 2);
+  return [s1 * c2 * c3 + c1 * s2 * s3, c1 * s2 * c3 - s1 * c2 * s3, c1 * c2 * s3 + s1 * s2 * c3, c1 * c2 * c3 - s1 * s2 * s3];
+}
+export const quatMul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+export function quatTurn(v, q) {
+  const [x, y, z] = quatMul(quatMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]);
+  return [x, y, z];
+}
+// How a part gets from one rotation to another: about which axis (in its parent's frame) and by what angle, signed
+// by the right-hand rule. When only one of the three angles changes, that is the turn exactly, however far it goes
+// (`comp` says which); otherwise it is the shortest single turn between the two (`comp` -1). Null if they are the same.
+export function turnPlan(r0, r1) {
+  const diff = [0, 1, 2].filter((i) => Math.abs(r1[i] - r0[i]) > 1e-4);
+  if (!diff.length) return null;
+  if (diff.length === 1) {
+    const i = diff[0];
+    const axis = i === 0 ? [1, 0, 0] : i === 1 ? quatTurn([0, 1, 0], eulerQuat([r0[0], 0, 0])) : quatTurn([0, 0, 1], eulerQuat([r0[0], r0[1], 0]));
+    return { axis, angle: r1[i] - r0[i], comp: i };
+  }
+  const a = eulerQuat(r0);
+  let d = quatMul(eulerQuat(r1), [-a[0], -a[1], -a[2], a[3]]);
+  if (d[3] < 0) d = d.map((x) => -x);
+  const s = Math.hypot(d[0], d[1], d[2]);
+  if (s < 1e-6) return null;
+  return { axis: [d[0] / s, d[1] / s, d[2] / s], angle: 2 * Math.atan2(s, d[3]), comp: -1 };
+}
+// How far a rotation q turns about a given unit axis (the rest of it, any tilt, is left out), in -pi..pi.
+export function twistAbout(q, axis) {
+  let a = 2 * Math.atan2(q[0] * axis[0] + q[1] * axis[1] + q[2] * axis[2], q[3]);
+  if (a > Math.PI) a -= 2 * Math.PI;
+  if (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+// A tap's key under the hand. `hand` is how far the wrist has turned since it took hold, `want` the turn the step
+// needs (both signed the same way round). The key goes with the hand, geared so that a comfortable 80 degrees of
+// wrist is always enough, and meets a stop a little past each end: it cannot be wound on, and it can be turned the
+// wrong way only a little. The step is done once the key is six tenths of the way, and at least 20 degrees.
+export function turnFollow(hand, want, slack = 15 * Math.PI / 180) {
+  const size = Math.abs(want), gear = Math.max(1, size / (80 * Math.PI / 180));
+  const lo = Math.min(0, want) - slack, hi = Math.max(0, want) + slack;
+  const shown = Math.min(hi, Math.max(lo, hand * gear));
+  const far = shown * Math.sign(want);
+  return { shown, done: size > 1e-3 && far >= Math.min(size, Math.max(20 * Math.PI / 180, 0.6 * size)), stopped: shown <= lo || shown >= hi };
+}

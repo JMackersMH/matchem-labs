@@ -10,7 +10,7 @@ import { MATS, UI, checkParts, deflicker, BOARD_COPY } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn, dwell, pace, newPace, reach, methodPage } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn, dwell, pace, newPace, reach, methodPage, turnPlan, turnFollow, twistAbout } from './xrmove.js';
 import { still } from './static.js';
 import { summaryOf, keepRun, summaryPage } from './summary.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
@@ -511,10 +511,14 @@ export function startLab(lab, opts = {}) {
           if (r1) o.rotation.set(...r1);
         } else if (p1 || r1) {
           const p0 = o.position.clone(), r0 = [o.rotation.x, o.rotation.y, o.rotation.z];
+          // one angle changing is that turn exactly, however far; several changing at once go as one turn about one
+          // axis (stepping each angle separately would swing the part about axes it does not have)
+          const plan = r1 && turnPlan(r0, r1), q0 = o.quaternion.clone(), q1 = r1 && new THREE.Quaternion().setFromEuler(new THREE.Euler(...r1));
           tween(to.secs || 0.8, (k) => {
             const e = ease(k);
             if (p1) o.position.lerpVectors(p0, p1, e);
-            if (r1) o.rotation.set(r0[0] + (r1[0] - r0[0]) * e, r0[1] + (r1[1] - r0[1]) * e, r0[2] + (r1[2] - r0[2]) * e);
+            if (plan && plan.comp >= 0) o.rotation.set(r0[0] + (r1[0] - r0[0]) * e, r0[1] + (r1[1] - r0[1]) * e, r0[2] + (r1[2] - r0[2]) * e);
+            else if (plan) { if (k >= 1) o.rotation.set(...r1); else o.quaternion.slerpQuaternions(q0, q1, e); }
           }, null, true);
         }
       }
@@ -1035,7 +1039,8 @@ export function startLab(lab, opts = {}) {
     render();
     if (ev.action) {
       const x = ev.action, r = readoutOf(x, ev.index);
-      playFx(how.carried ? [].concat(x.fx || []).filter((f) => f.kind !== 'visit') : x.fx, () => {
+      // a thing carried there by hand is not flown there again, and a key turned by hand is not twirled again
+      playFx([].concat(x.fx || []).filter((f) => !(how.carried && f.kind === 'visit') && !(how.turned && f.part === how.turned && (f.kind === 'spin' || f.kind === 'shake'))), () => {
         applyPose(poseOf(x, ev.index), true);
         if (r) { if (r.text != null) setLabel(r.part, r.text); else tween(r.secs || 1, (k) => setLabel(r.part, readText(r, k)), null, true); }
         if (ev.complete) applyPose(ev.act.donePose, true);
@@ -1870,7 +1875,70 @@ export function startLab(lab, opts = {}) {
     buzz(c);
     sfx(h.kind === 'turn' ? 'notch' : 'grab');
   }
-  // grip alone: something that turns. Each 35 degrees of twist is another notch, for as long as the step takes one
+  // ---- a tap under the hand. The key of whatever is gripped goes round with the wrist, about its own spindle and
+  // the same way round as the wearer sees their hand go. Where it has to end up comes from the pose the step will
+  // apply next; the step is done when the key is most of the way there. Turned the wrong way it moves a little and
+  // stops. Let go early and it goes back. A thing that turns but has no key to show (no pose turns it) keeps the old
+  // rule: every 35 degrees of wrist, either way, is a notch.
+  function turnKey(x) {
+    const names = [].concat(poseOf(x, (wf.rec(wf.step).n || {})[x.id] || 0) || []), found = [];
+    for (const raw of names) {
+      const pose = lab.poses[raw.replace(/\{(\w+)\}/g, (_, k) => wf.choices[k])];
+      for (const [id, to] of Object.entries(pose || {})) {
+        const o = to.rot && nodes.get(id);
+        if (!o) continue;
+        const r0 = [o.rotation.x, o.rotation.y, o.rotation.z], plan = turnPlan(r0, to.rot.map((d) => d * DEG));
+        if (plan && Math.abs(plan.angle) > 2 * DEG) found.push({ id, o, r0, q0: o.quaternion.clone(), plan, shown: 0 });
+      }
+    }
+    return found.find((k) => k.id === x.turns) || found.find((k) => !/needle$|hand$/i.test(k.id)) || found[0] || null;
+  }
+  const turnQ = new THREE.Quaternion(), turnA = new THREE.Vector3(), turnF = new THREE.Vector3();
+  function turnStart(c, h) {
+    const x = openAction(h.pick);
+    h.key = (x && turnKey(x)) || null;
+    h.hand = 0;
+    c.getWorldQuaternion(h.prev = h.prev || new THREE.Quaternion());
+    if (!h.key) return;
+    unweld(h.key.o);
+    h.key.o.parent.updateMatrixWorld(true);
+    turnA.set(...h.key.plan.axis).transformDirection(h.key.o.parent.matrixWorld);
+    // Which way round the wearer sees it turn. A spindle pointing back at the hand is seen from its other end. One
+    // that stands upright and is pointed at from the side is taken as seen from above, as a knob on top of a valve is.
+    let along = turnA.dot(turnF.set(0, 0, -1).applyQuaternion(h.prev));
+    if (Math.abs(along) < 0.3 && Math.abs(turnA.y) > 0.7) along = -turnA.y;
+    h.key.sense = along < -0.3 ? -1 : 1;
+  }
+  function turnShow(key, angle) {
+    key.shown = angle;
+    if (key.plan.comp >= 0) { const r = key.r0.slice(); r[key.plan.comp] += angle; key.o.rotation.set(...r); }
+    else key.o.quaternion.copy(turnQ.setFromAxisAngle(turnA.set(...key.plan.axis), angle)).multiply(key.q0);
+    stirredSoon();
+  }
+  function tickTurn(c, h, dt) {
+    if (h.key === undefined) turnStart(c, h);
+    c.getWorldQuaternion(bq);
+    turnF.set(0, 0, -1).applyQuaternion(bq);
+    turnQ.copy(h.prev).invert().premultiply(bq);                    // how the hand has turned since the last frame
+    h.hand += twistAbout([turnQ.x, turnQ.y, turnQ.z, turnQ.w], [turnF.x, turnF.y, turnF.z]);
+    h.prev.copy(bq);
+    if (h.wait > 0) { h.wait -= dt; if (h.wait <= 0) h.key = undefined; return; }       // the pose settles, then the next notch
+    if (!h.key) {
+      if (Math.abs(h.hand) > 35 * DEG) { h.hand = 0; if (openAction(h.pick)) { buzz(c); sfx('notch'); tapped(h.pick); } }
+      return;
+    }
+    const f = turnFollow(h.hand * h.key.sense, h.key.plan.angle);
+    turnShow(h.key, f.shown);
+    if (f.stopped && !h.atStop) buzz(c, 30);
+    h.atStop = f.stopped;
+    if (f.done && openAction(h.pick)) {
+      const id = h.key.id;
+      h.key = null; h.wait = 1.0;
+      buzz(c, 80); sfx('notch');
+      tapped(h.pick, { turned: id });
+    }
+  }
+  // grip alone: something that turns
   function turnAlong(c) {
     const pick = pickAlong(controllerRay(c));
     const x = pick && openAction(pick);
@@ -1928,6 +1996,10 @@ export function startLab(lab, opts = {}) {
     held.delete(c);
     if (h.kind === 'lab') return;
     if (h.kind === 'board') { boardPlaced = true; boardTurned = true; boardDirty = true; pin.set = false; boardWanted(); boardGoal.pos.copy(board.position); boardGoal.scale = board.scale.x; boardInRoom(); return; }
+    if (h.kind === 'turn' && h.key) {            // let go before the step was done: the key goes back
+      const key = h.key, from = key.shown;
+      tween(0.25, (k) => turnShow(key, from * (1 - ease(k))));
+    }
     if (h.kind !== 'part') return;
     if (!h.fired) sfx('drop');
     const g = h.x && h.x.gesture;
@@ -1959,10 +2031,7 @@ export function startLab(lab, opts = {}) {
   function tickHeld(dt = 1 / 72) {
     for (const [c, h] of held) {
       if (h.kind === 'turn') {
-        let d = rollOf(c) - h.roll;
-        if (d > Math.PI) d -= 2 * Math.PI;
-        if (d < -Math.PI) d += 2 * Math.PI;
-        if (Math.abs(d) > 35 * DEG) { h.roll = rollOf(c); if (openAction(h.pick)) { buzz(c); sfx('notch'); tapped(h.pick); } }
+        tickTurn(c, h, dt);
         continue;
       }
       if (h.kind === 'board') {
@@ -2325,7 +2394,7 @@ export function startLab(lab, opts = {}) {
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
   const xr = { rays, board, held, rig, opt, kit, tickSteady, realModels, anchorTips, tickFade, faded, keepSolid, workable, tickBoard, boardGoal, wallBoard: () => wallBoard, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawWall: () => { drawWall(); return { canvas: wallCanvas, hits: wallHits }; }, pin, handModels, teach: () => teach, teachDid,
+    drawWall: () => { drawWall(); return { canvas: wallCanvas, hits: wallHits }; }, pin, handModels, teach: () => teach, teachDid, turnAlong, openAction, hold,
     drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, teach, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr, welds, scene };
   return window.__lab;
