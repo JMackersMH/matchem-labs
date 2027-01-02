@@ -193,3 +193,15 @@ handsOn(lab, {
     },
   },
 });
+
+// pressing the sample flat is something you do
+handsOn(lab, {
+  prep: {
+    text: 'A little powder is on the slide as a loose heap. A second slide is beside it. Press the heap flat and tap off the loose grains, or measure it as it is.',
+    act: {
+      kind: 'do', prompt: 'Press it flat, or leave the heap',
+      actions: [{ id: 'press', target: 'slide', label: 'Press it flat under a second slide and tap off the loose grains', optional: true, pose: 'prep:flat', fx: { part: 'slide', kind: 'shake', axis: 'y', amp: 0.003, secs: 0.6 } }],
+      decide: [{ key: 'prep', type: 'did', action: 'press', yes: 'flat', no: 'heap' }],
+    },
+  },
+});

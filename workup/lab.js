@@ -1,3 +1,4 @@
+import { handsOn } from '../shared/workflow.js';
 // The work-up bench: liquid-liquid extraction, vacuum filtration and recrystallisation. These are the standard
 // undergraduate techniques as taught in practical organic chemistry texts (docs/SOURCES.md). Your lab's own
 // procedure and risk assessment come first.
@@ -273,3 +274,17 @@ export const lab = {
   routes: [{ id: 'extract', name: 'Extraction', steps: extract }, { id: 'filter', name: 'Vacuum filtration', steps: filter }, { id: 'recryst', name: 'Recrystallisation', steps: recryst }],
   run, assess, estimate, preview, outcome,
 };
+
+// the ice bath breathes a little cold vapour
+lab.mist = [{ part: 'ice', r: 0.06, rate: 1.4, size: 0.09, dense: 0.18, at: [0, 0.07, 0] }];
+
+handsOn(lab, {
+  ice: {
+    text: 'Crystals have come out at room temperature. The ice bath is beside you. Stand the flask in it for a quarter of an hour, or go straight to the filter.',
+    act: {
+      kind: 'do', prompt: 'Chill it first, or filter now',
+      actions: [{ id: 'chill', target: 'ice', label: 'Stand the flask in the ice bath for fifteen minutes', optional: true, pose: 'inIce' }],
+      decide: [{ key: 'ice', type: 'did', action: 'chill', yes: 'yes', no: 'no' }],
+    },
+  },
+});

@@ -39,20 +39,22 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.font = '500 22px Figtree, system-ui, sans-serif';
-  ctx.fillText(xr.wrist ? 'On your wrist' : 'Grip the board to move it', PAD + 56, BOARD_BAR / 2 + 1);
-  const bar = (id, label, x, w) => {
-    ctx.fillStyle = C.head;
-    ctx.fillRect(x, 8, w, BOARD_BAR - 16);
-    ctx.strokeStyle = C.rule; ctx.lineWidth = 2; ctx.strokeRect(x + 1, 9, w - 2, BOARD_BAR - 18);
-    ctx.fillStyle = C.ink;
-    ctx.textAlign = 'center';
-    ctx.fillText(label, x + w / 2, BOARD_BAR / 2 + 1);
-    ctx.textAlign = 'left';
-    hits.push({ id, x, y: 0, w, h: BOARD_BAR });
-  };
-  bar('board:wrist', xr.wrist ? 'Put in the room' : 'Put on my wrist', W - PAD - 200, 200);
-  if (!xr.wrist) bar('board:here', 'Bring here', W - PAD - 200 - 12 - 150, 150);
-  if (xr.kit) bar('xr:settings', xr.settings ? 'Back to steps' : 'Settings', W - PAD - 200 - 12 - 150 - 12 - 170, 170);
+  if (!xr.plain) {       // on a screen the board is only the whiteboard's copy: nothing there to grip or wear
+    ctx.fillText(xr.wrist ? 'On your wrist' : 'Grip the board to move it', PAD + 56, BOARD_BAR / 2 + 1);
+    const bar = (id, label, x, w) => {
+      ctx.fillStyle = C.head;
+      ctx.fillRect(x, 8, w, BOARD_BAR - 16);
+      ctx.strokeStyle = C.rule; ctx.lineWidth = 2; ctx.strokeRect(x + 1, 9, w - 2, BOARD_BAR - 18);
+      ctx.fillStyle = C.ink;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + w / 2, BOARD_BAR / 2 + 1);
+      ctx.textAlign = 'left';
+      hits.push({ id, x, y: 0, w, h: BOARD_BAR });
+    };
+    bar('board:wrist', xr.wrist ? 'Put in the room' : 'Put on my wrist', W - PAD - 200, 200);
+    if (!xr.wrist) bar('board:here', 'Bring here', W - PAD - 200 - 12 - 150, 150);
+    if (xr.kit) bar('xr:settings', xr.settings ? 'Back to steps' : 'Settings', W - PAD - 200 - 12 - 150 - 12 - 170, 170);
+  }
   ctx.translate(0, BOARD_BAR);
   if (xr.settings) { drawSettings(ctx, xr, hits); return hits; }
   ctx.fillStyle = C.head;

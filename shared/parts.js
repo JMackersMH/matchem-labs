@@ -240,16 +240,52 @@ export function room(p, { benchX = BENCH_X, deskX = DESK_X, deskZ = 0.25 } = {})
   for (let k = 0; k < 12; k++) p.box('roomClockTick' + k, [0.006, 0.02, 0.002], { in: 'roomClock', at: [0.125 * Math.sin(k * Math.PI / 6), 0.125 * Math.cos(k * Math.PI / 6), 0.011], rot: [0, 0, -k * 30], mat: 'dark' });
   p.box('roomClockHour', [0.008, 0.07, 0.002], { in: 'roomClock', at: [0.03, 0.018, 0.012], rot: [0, 0, -60], mat: 'dark' });
   p.box('roomClockMinute', [0.005, 0.11, 0.002], { in: 'roomClock', at: [-0.027, 0.047, 0.013], rot: [0, 0, 30], mat: 'dark' });
-  p.group('roomBoard', { at: [-1.75, 1.78, -1.67] });
-  p.box('roomBoardFrame', [1.3, 0.86, 0.016], { in: 'roomBoard', mat: 'steel' });
-  p.box('roomBoardFace', [1.24, 0.8, 0.004], { in: 'roomBoard', at: [0, 0, 0.008], mat: 'white' });
-  p.box('roomBoardTray', [0.9, 0.012, 0.05], { in: 'roomBoard', at: [0, -0.43, 0.03], mat: 'steel' });
-  for (const [k, x, c] of [[0, -0.2, 'blue'], [1, -0.05, 'red'], [2, 0.1, 'green']]) p.cyl('roomBoardPen' + k, 0.008, 0.12, { in: 'roomBoard', at: [x, -0.416, 0.035], rot: [0, 0, 90], mat: c });
-  // (the left of the board is where the shell puts the step in hand)
-  p.label('roomBoardNote', 'Log every session.\nLeave it as you found it.', [0.5, 0.14], { in: 'roomBoard', at: [0.3, -0.12, 0.011], ink: '#b02a2a', weight: 500 });
-  p.box('roomBoardSheet', [0.21, 0.297, 0.001], { in: 'roomBoard', at: [0.42, 0.2, 0.011], mat: 'paper' });
-  p.label('roomBoardSheetText', 'RISK ASSESSMENT\nread before use', [0.18, 0.06], { in: 'roomBoard', at: [0.42, 0.29, 0.012], ink: '#15191d', weight: 500 });
-  for (const [k, x, y] of [[0, 0.33, 0.33], [1, 0.51, 0.33]]) p.cyl('roomBoardMagnet' + k, 0.012, 0.006, { in: 'roomBoard', at: [x, y, 0.014], rot: [90, 0, 0], mat: k ? 'red' : 'blue' });
+  // the piped gases: a panel on the back wall with a regulator and an isolating valve for each, fed from above
+  p.group('roomGas', { at: [-0.62, 1.55, -1.672] });
+  p.rbox('roomGasPlate', [0.56, 0.44, 0.012], 0.008, { in: 'roomGas', mat: 'steel' });
+  for (const [k, x, name, c] of [[0, -0.14, 'N₂', 'yellow'], [1, 0.14, 'Ar', 'blue']]) {
+    p.cyl('roomGasDrop' + k, 0.008, 1.2, { in: 'roomGas', at: [x, 0.78, 0.02], mat: 'copper' });
+    for (const [j, y] of [[0, 0.5], [1, 1.1]]) p.box('roomGasClip' + k + j, [0.03, 0.012, 0.03], { in: 'roomGas', at: [x, y, 0.014], mat: 'steel' });
+    p.rbox('roomGasValve' + k, [0.04, 0.04, 0.035], 0.006, { in: 'roomGas', at: [x, 0.14, 0.022], mat: 'brass' });
+    p.rbox('roomGasLever' + k, [0.075, 0.014, 0.012], 0.004, { in: 'roomGas', at: [x + 0.025, 0.14, 0.046], mat: c });
+    p.cyl('roomGasReg' + k, 0.032, 0.04, { in: 'roomGas', at: [x, 0.02, 0.03], rot: [90, 0, 0], mat: 'brass' });
+    p.cyl('roomGasRegKnob' + k, 0.022, 0.03, { in: 'roomGas', at: [x, 0.02, 0.065], rot: [90, 0, 0], mat: 'black' });
+    for (const [j, dx] of [[0, -0.055], [1, 0.055]]) {
+      p.cyl('roomGasDial' + k + j, 0.026, 0.016, { in: 'roomGas', at: [x + dx, 0.075, 0.03], rot: [90, 0, 0], mat: 'steel' });
+      p.cyl('roomGasDialFace' + k + j, 0.022, 0.002, { in: 'roomGas', at: [x + dx, 0.075, 0.039], rot: [90, 0, 0], mat: 'white' });
+      p.box('roomGasNeedle' + k + j, [0.002, 0.017, 0.001], { in: 'roomGas', at: [x + dx + 0.004, 0.08, 0.0405], rot: [0, 0, j ? -40 : 25], mat: 'red' });
+    }
+    p.cyl('roomGasOut' + k, 0.006, 0.09, { in: 'roomGas', at: [x, -0.07, 0.03], mat: 'brass' });
+    p.cyl('roomGasBarb' + k, 0.008, 0.02, { in: 'roomGas', at: [x, -0.125, 0.03], mat: 'steel' });
+    p.label('roomGasName' + k, name, [0.07, 0.03], { in: 'roomGas', at: [x, -0.185, 0.0065], ink: '#ffffff', bg: '#262b30' });
+  }
+  p.label('roomGasSign', 'PIPED GASES · close at the wall when you leave', [0.5, 0.024], { in: 'roomGas', at: [0, 0.2, 0.0065], ink: '#15191d', bg: '#d7dbde', weight: 500 });
+  // on the back wall where the whiteboard used to be: the lab's rules
+  p.group('roomRules', { at: [-1.75, 1.8, -1.672] });
+  p.box('roomRulesFrame', [0.62, 0.84, 0.012], { in: 'roomRules', mat: 'steel' });
+  p.label('roomRulesText', 'IN THIS LABORATORY\n\nLab coat and eye protection\nGloves for the job in hand\nNo food or drink\nLog every session\nLeave it as you found it\nIf in doubt, stop and ask', [0.58, 0.8], { in: 'roomRules', at: [0, 0, 0.0065], ink: '#1d3446', weight: 500 });
+  // The whiteboard: a tall one on a stand with castors, at the side of the room where it can be walked up to. The
+  // shell draws the step in hand on it (BOARD_COPY says where); it is turned to face the middle of the room.
+  p.group('roomBoard', { at: [3.1, 0, 0.75], rot: [0, -58, 0] });
+  p.box('roomBoardFrame', [1.08, 1.5, 0.024], { in: 'roomBoard', at: [0, 1.25, 0], mat: 'steel' });
+  p.box('roomBoardFace', [1.02, 1.44, 0.004], { in: 'roomBoard', at: [0, 1.25, 0.012], mat: 'white' });
+  p.box('roomBoardBack', [1.04, 1.46, 0.004], { in: 'roomBoard', at: [0, 1.25, -0.0135], mat: 'panelGrey' });
+  p.box('roomBoardTray', [0.8, 0.012, 0.06], { in: 'roomBoard', at: [0, 0.49, 0.04], mat: 'steel' });
+  p.box('roomBoardTrayLip', [0.8, 0.02, 0.004], { in: 'roomBoard', at: [0, 0.5, 0.069], mat: 'steel' });
+  for (const [k, x, c] of [[0, -0.2, 'blue'], [1, -0.05, 'red'], [2, 0.1, 'green']]) p.cyl('roomBoardPen' + k, 0.008, 0.12, { in: 'roomBoard', at: [x, 0.506, 0.045], rot: [0, 0, 90], mat: c });
+  p.rbox('roomBoardRubber', [0.1, 0.03, 0.045], 0.006, { in: 'roomBoard', at: [0.28, 0.512, 0.04], mat: 'dark' });
+  for (const [k, x] of [[0, -0.5], [1, 0.5]]) {
+    p.box('roomBoardLeg' + k, [0.03, 2.0, 0.03], { in: 'roomBoard', at: [x * 1.11, 1.04, 0], mat: 'gunmetal' });
+    p.box('roomBoardFoot' + k, [0.04, 0.03, 0.56], { in: 'roomBoard', at: [x * 1.11, 0.075, 0], mat: 'gunmetal' });
+    p.cyl('roomBoardPivot' + k, 0.02, 0.03, { in: 'roomBoard', at: [x * 1.095, 1.25, 0], rot: [0, 0, 90], mat: 'steel' });
+    p.rbox('roomBoardKnob' + k, [0.02, 0.05, 0.05], 0.008, { in: 'roomBoard', at: [x * 1.16, 1.25, 0], mat: 'black' });
+    for (const [j, z] of [[0, -0.25], [1, 0.25]]) {
+      p.sph('roomBoardCastor' + k + j, 0.03, { in: 'roomBoard', at: [x * 1.11, 0.03, z], mat: 'black' });
+      p.box('roomBoardCastorFork' + k + j, [0.02, 0.03, 0.05], { in: 'roomBoard', at: [x * 1.11, 0.055, z], mat: 'steel' });
+    }
+  }
+  p.box('roomBoardStretcher', [1.11, 0.03, 0.03], { in: 'roomBoard', at: [0, 0.3, 0], mat: 'gunmetal' });
+  p.label('roomBoardHead', 'THE STEP IN HAND', [0.5, 0.04], { in: 'roomBoard', at: [0, 2.02, 0.001], ink: '#ffffff', bg: '#262b30' });
   // a stool beside the desk and a bin at the end of the bench
   p.group('roomStool', { at: [deskX + 0.85, 0, deskZ + 0.55] });
   p.cyl('roomStoolSeat', 0.17, 0.05, { in: 'roomStool', at: [0, 0.6, 0], mat: 'dark' });
@@ -427,6 +463,9 @@ export function table(p, id, at, [w, d], h = 0.9) {
   p.label(id + 'CrateLabel', 'SPARES', [0.12, 0.04], { in: id, at: [-(w / 2 - 0.32), 0.31, 0.161], bg: '#f2efe6' });
 }
 
+// Where on the whiteboard (in the frame of the part 'roomBoard') the shell draws its copy of the step board.
+export const BOARD_COPY = { w: 1.0, at: [0, 1.25, 0.0145] };
+
 // A device tag: the small dark plate with white letters that names a thing on a plant drawing.
 export function tag(p, id, text, o = {}) {
   p.label(id, text, [0.014 + 0.0105 * text.length, 0.022], { ink: '#ffffff', bg: '#262b30', ...o });
@@ -435,7 +474,7 @@ export function tag(p, id, text, o = {}) {
 // The fittings a casing has on the faces nobody models: screws at the corners of its side panels, a louvred vent,
 // a rating plate, a mains inlet at the back with its lead to the floor, feet. box is { in, at: [x, y, z],
 // size: [w, h, d] } in the same frame as the casing part itself.
-export function fit(p, id, box, { screws = true, vent = 'right', plate = '', mains = true, feet = false, ventY = 0.25 } = {}) {
+export function fit(p, id, box, { screws = true, vent = 'right', plate = '', mains = true, feet = false, ventY = 0.25, lead = true } = {}) {
   const { at: [x, y, z], size: [w, h, d] } = box;
   const o = box.in ? { in: box.in } : {};
   const m = Math.min(0.05, w / 6, h / 6, d / 6);
@@ -457,6 +496,18 @@ export function fit(p, id, box, { screws = true, vent = 'right', plate = '', mai
     p.box(id + 'InletSwitch', [0.02, 0.014, 0.006], { ...o, at: [x + w / 4 - 0.018, by, bz - 0.019], mat: 'red' });
     p.rbox(id + 'InletPlug', [0.034, 0.028, 0.03], 0.005, { ...o, at: [x + w / 4 + 0.014, by, bz - 0.03], mat: 'rubber' });
     p.label(id + 'InletLabel', '230 V ~ 50 Hz', [0.07, 0.014], { ...o, at: [x + w / 4, by + 0.04, bz - 0.001], rot: [0, 180, 0], ink: '#15191d', bg: '#d7dbde', weight: 500 });
+    // and its lead, hanging from the plug to the nearest socket in the trunking on the back wall
+    const by2 = new Map(p.parts.map((q) => [q.id, q]));
+    let wx = x + w / 4 + 0.014, wz = bz - 0.045, turned = false;
+    for (let q = by2.get(box.in); q; q = by2.get(q.in)) { if ((q.rot && q.rot.some((v) => v)) || q.scale != null) turned = true; wx += (q.at || [0, 0, 0])[0]; wz += (q.at || [0, 0, 0])[2]; }
+    if (lead && !turned && wz > -1.3) {
+      const i = Math.max(0, Math.min(5, Math.round((wx + 2.3) / 1.2)));
+      p.sockets = p.sockets || {};
+      const side = (p.sockets[i] = (p.sockets[i] || 0) + 1) % 2 ? -1 : 1;
+      const sx = -2.3 + i * 1.2 + side * 0.037;
+      p.rbox(id + 'WallPlug', [0.038, 0.038, 0.03], 0.006, { at: [sx, 1.113, -1.606], mat: 'black' });
+      p.rope(id + 'Lead', { ...(box.in ? { in: box.in } : {}), at: [x + w / 4 + 0.014, by, bz - 0.045], dir: [0, 0, -1] }, { at: [sx, 1.113, -1.59], dir: [0, 0, 1] }, { r: 0.0045, mat: 'rubber', slack: 1.3, floor: 0.012 });
+    }
   }
   if (feet) for (const [j, fx, fz] of [[0, -1, -1], [1, 1, -1], [2, -1, 1], [3, 1, 1]]) {
     p.cyl(id + 'Foot' + j, Math.min(0.02, w / 10), 0.014, { ...o, at: [x + fx * (w / 2 - m), y - h / 2 - 0.007, z + fz * (d / 2 - m)], mat: 'rubber' });

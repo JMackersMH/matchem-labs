@@ -278,3 +278,18 @@ handsOn(lab, {
     },
   },
 });
+
+// choosing tools is picking them up
+handsOn(lab, {
+  tools: {
+    text: 'Two sets of tools are on the bench: plastic tweezers with a titanium spatula, and a stainless-steel set. Pick up the set you will use.',
+    act: {
+      kind: 'do', prompt: 'Pick up your tools', anyOf: true,
+      actions: [
+        { id: 'good', target: 'toolsGood', label: 'The plastic tweezers and titanium spatula', fx: { part: 'toolsGood', kind: 'dip', axis: 'y', amp: 0.05, secs: 0.7 } },
+        { id: 'steel', target: 'toolsSteel', label: 'The stainless-steel set', fx: { part: 'toolsSteel', kind: 'dip', axis: 'y', amp: 0.05, secs: 0.7 } },
+      ],
+      decide: [{ key: 'tools', type: 'first', map: { good: 'good', steel: 'steel' } }],
+    },
+  },
+});

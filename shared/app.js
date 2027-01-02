@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { MATS, UI, checkParts, deflicker } from './parts.js';
+import { MATS, UI, checkParts, deflicker, BOARD_COPY } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
@@ -42,6 +42,7 @@ export function startLab(lab, opts = {}) {
       <a class="home quiet" href="${opts.home || '../index.html'}">Labs</a>
       <span class="name">${esc(lab.name)}</span>
       <span class="count" id="count"></span>
+      <button class="neutral sm" data-b="whiteboard" id="wbBtn">Whiteboard</button>
       <button class="neutral sm" data-b="restart">Restart</button>
       <button class="icon sm" data-b="theme" aria-label="Light or dark">${ICON.theme}</button>
     </header>
@@ -474,6 +475,64 @@ export function startLab(lab, opts = {}) {
     return (r.pre || '') + t + (r.unit ? ' ' + r.unit : '') + (r.post || '');
   }
 
+  // ---- vapour. Soft puffs that drift and fade: the fog that pours off liquid nitrogen and sinks, the steam that
+  // rises off a hot bath. A lab lists its sources (lab.mist: [{ part, r, rate, rise?, at? }]) and they give off
+  // vapour whenever that part is showing; an action can add a burst (fx kind 'fog').
+  const puffTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(255,255,255,0.9)'); grad.addColorStop(0.5, 'rgba(255,255,255,0.35)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const puffs = [];
+  for (let i = 0; i < 56; i++) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+    sp.visible = false;
+    sp.raycast = () => {};                  // vapour is never in the way of a pointer
+    scene.add(sp);
+    puffs.push({ sp, life: 0, age: 0, v: new THREE.Vector3(), size: 0.1, rise: false, dense: 0.3 });
+  }
+  let puffNext = 0;
+  function puff(at, { r = 0.04, rise = false, size = 0.11, dense = 0.32, life = 2.0 } = {}) {
+    const p = puffs[puffNext++ % puffs.length];
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r;
+    p.sp.position.set(at.x + Math.cos(a) * d, at.y, at.z + Math.sin(a) * d);
+    const out = 0.025 + Math.random() * 0.05;
+    p.v.set(Math.cos(a) * out, rise ? 0.07 + Math.random() * 0.05 : 0.03, Math.sin(a) * out);
+    p.life = life * (0.75 + Math.random() * 0.5); p.age = 0; p.rise = rise; p.size = size * (0.7 + Math.random() * 0.6); p.dense = dense;
+    p.sp.visible = true;
+  }
+  const mistAt = new THREE.Vector3();
+  const showing = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+  const mists = (lab.mist || []).map((m) => ({ ...m, node: nodes.get(m.part), owed: 0 })).filter((m) => m.node);
+  function tickMist(dt) {
+    for (const m of mists) {
+      if (!showing(m.node)) { m.owed = 0; continue; }
+      m.owed += (m.rate || 5) * dt;
+      while (m.owed >= 1) {
+        m.owed -= 1;
+        m.node.getWorldPosition(mistAt);
+        if (m.at) mistAt.add(new THREE.Vector3(...m.at));
+        puff(mistAt, m);
+      }
+    }
+    for (const p of puffs) {
+      if (!p.sp.visible) continue;
+      p.age += dt;
+      const k = p.age / p.life;
+      if (k >= 1) { p.sp.visible = false; continue; }
+      // cold vapour lifts a moment, then rolls over the rim and falls; steam just climbs and thins
+      if (!p.rise) p.v.y -= 0.11 * dt;
+      p.v.x *= 1 - 0.6 * dt; p.v.z *= 1 - 0.6 * dt;
+      p.sp.position.addScaledVector(p.v, dt);
+      const s = p.size * (0.45 + 1.5 * k);
+      p.sp.scale.set(s, s, s);
+      p.sp.material.opacity = p.dense * Math.sin(Math.PI * Math.min(1, k * 1.15)) * (1 - k * 0.3);
+    }
+  }
+
   // A short flourish on a part when the reader does something: stirring a pestle, tapping a capillary.
   function playFx(list, then) {
     const fxs = [].concat(list || []);
@@ -482,6 +541,7 @@ export function startLab(lab, opts = {}) {
     for (const fx of fxs) {
       const o = nodes.get(fx.part);
       const p0 = o.position.clone(), r0 = o.rotation.clone(), s0 = o.scale.clone(), v0 = o.visible;
+      let fogged = 0;
       const secs = fx.secs || 1.4, amp = fx.amp || 0.01, ax = fx.axis || 'y';
       tween(secs, (k) => {
         const w = Math.sin(Math.PI * k);
@@ -496,6 +556,14 @@ export function startLab(lab, opts = {}) {
         } else if (fx.kind === 'flash') {
           // there only for part of the time: a stream of liquid while a flask is tipped
           o.visible = k >= (fx.from ?? 0.25) && k <= (fx.to ?? 0.75);
+        } else if (fx.kind === 'fog') {
+          // a burst of vapour from where the part is, for as long as the action lasts
+          const due = Math.floor(Math.max(0, Math.min(k, fx.to ?? 1) - (fx.from ?? 0)) * (fx.secs || 1.4) * (fx.rate || 30));
+          for (; fogged < due; fogged++) {
+            o.getWorldPosition(mistAt);
+            if (fx.off) mistAt.add(new THREE.Vector3(...fx.off));
+            puff(mistAt, { r: fx.r ?? 0.05, rise: !!fx.rise, size: fx.size ?? 0.14, dense: fx.dense ?? 0.4, life: fx.life ?? 2.2 });
+          }
         } else if (fx.kind === 'puff') {
           // a puff of vapour: appears, drifts, swells and is gone
           const j = Math.max(0, (k - (fx.from ?? 0)) / (1 - (fx.from ?? 0)));
@@ -782,6 +850,14 @@ export function startLab(lab, opts = {}) {
   function press(id) {
     const hint = document.getElementById('hint');
     if (hint && wf.i > 0) hint.remove();
+    if (id === 'whiteboard') {
+      if (!lab.views.whiteboard) return;
+      atWhiteboard = !atWhiteboard;
+      flyTo(atWhiteboard ? 'whiteboard' : (wf.step.view || Object.keys(lab.views)[0]));
+      const b = document.getElementById('wbBtn');
+      if (b) b.textContent = atWhiteboard ? 'Back to the step' : 'Whiteboard';
+      return;
+    }
     if (id === 'theme') {
       look = theme(look === 'dark' ? 'light' : 'dark');
       scene.background.set(GROUND[look]);
@@ -863,6 +939,7 @@ export function startLab(lab, opts = {}) {
   }
 
   function enterStep(animate) {
+    if (atWhiteboard) { atWhiteboard = false; const b = document.getElementById('wbBtn'); if (b) b.textContent = 'Whiteboard'; }
     syncScene(animate);
     const s = wf.step;
     if (s.view) flyTo(s.view, !animate);
@@ -1140,11 +1217,17 @@ export function startLab(lab, opts = {}) {
   // well as in a headset, and its buttons can be pressed there with a pointer.
   let wallBoard = null;
   if (nodes.get('roomBoard')) {
-    const wh = 0.77, ww = wh * BOARD_W / BOARD_H;
+    const ww = BOARD_COPY.w, wh = ww * BOARD_H / BOARD_W;
     wallBoard = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), new THREE.MeshBasicMaterial({ map: boardTex, toneMapped: false }));
-    wallBoard.position.set(-0.33, 0, 0.0115);
+    wallBoard.position.fromArray(BOARD_COPY.at);
     nodes.get('roomBoard').add(wallBoard);
+    // and a place to stand in front of it: a view like any other, a station in a headset, a button on the page
+    scene.updateMatrixWorld(true);
+    const mid = wallBoard.getWorldPosition(new THREE.Vector3()), out = wallBoard.getWorldDirection(new THREE.Vector3());
+    lab.views.whiteboard = { eye: [mid.x + out.x * 1.75, mid.y + 0.12, mid.z + out.z * 1.75], look: mid.toArray() };
+    stations.push(['whiteboard', 'Whiteboard']);
   }
+  let atWhiteboard = false;
   const rays = [];
   const dot = new THREE.Mesh(new THREE.SphereGeometry(0.009, 14, 10), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
   dot.renderOrder = 12;
@@ -1709,7 +1792,7 @@ export function startLab(lab, opts = {}) {
     if (held.size) tickHeld(dt);
     for (const s of spinning) s.o.rotation[s.prop[1]] += s.rate * dt;
     if (boardDirty && (renderer.xr.isPresenting || wallBoard)) {
-      boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
+      boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, plain: !renderer.xr.isPresenting, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
       boardTex.needsUpdate = true;
       boardDirty = false;
     }
@@ -1746,6 +1829,7 @@ export function startLab(lab, opts = {}) {
       }
     }
     tickTags();
+    tickMist(dt);
     if (++fadeFrame % 4 === 0) tickFade();
     scene.updateMatrixWorld();
     updateMarks(clock.elapsedTime);
@@ -1830,7 +1914,7 @@ export function startLab(lab, opts = {}) {
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
   const xr = { rays, board, held, rig, opt, kit, tickFade, faded, keepSolid, workable, tickBoard, boardGoal, wallBoard: () => wallBoard, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, plain: !renderer.xr.isPresenting, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;
 }

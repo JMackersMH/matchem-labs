@@ -195,3 +195,18 @@ handsOn(lab, {
     },
   },
 });
+
+// how you pick the pan up is what you pick it up with
+handsOn(lab, {
+  handle: {
+    text: 'Take one pan and one lid from the box and put them on the balance pan. The tweezers are beside the box.',
+    act: {
+      kind: 'do', prompt: 'Pick up a pan and a lid', anyOf: true,
+      actions: [
+        { id: 'tweezers', target: 'tweezers', label: 'With the tweezers, wearing gloves', fx: { part: 'tweezers', kind: 'dip', axis: 'y', amp: 0.05, secs: 0.7 } },
+        { id: 'fingers', target: 'pans', label: 'Straight from the box with your fingers', fx: { part: 'pans', kind: 'shake', axis: 'x', amp: 0.004, secs: 0.5 } },
+      ],
+      decide: [{ key: 'handle', type: 'first', map: { tweezers: 'tweezers', fingers: 'fingers' } }],
+    },
+  },
+});

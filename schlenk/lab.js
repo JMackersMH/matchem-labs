@@ -10,11 +10,14 @@ const fill = [
   { part: 'ln2', kind: 'visit', at: [0.5, 1.36, -0.33], rot: [0, 0, -78], secs: 3.4 },
   { part: 'ln2Stream', kind: 'flash', from: 0.32, to: 0.68, secs: 3.4 },
   ...[0, 1, 2, 3].map((i) => ({ part: 'vap' + i, kind: 'puff', from: 0.3 + i * 0.08, by: [(i - 1.5) * 0.03, -0.12, 0.05], grow: 2.2, secs: 3.4 })),
+  // the cloud that boils off as it goes in, rolling over the rim and down the outside of the dewar
+  { part: 'dewar', kind: 'fog', off: [0, 0.16, 0], r: 0.06, rate: 24, from: 0.3, to: 0.8, secs: 3.4, size: 0.16 },
 ];
 const fillBath = [
   { part: 'ln2', kind: 'visit', at: [0.27, 1.22, -0.13], rot: [0, 0, 75], secs: 3.2 },
   { part: 'bathStream', kind: 'flash', from: 0.32, to: 0.68, secs: 3.2 },
   ...[0, 1, 2].map((i) => ({ part: 'bathVap' + i, kind: 'puff', from: 0.3 + i * 0.1, by: [(i - 1) * 0.03, -0.06, 0.05], grow: 2, secs: 3.2 })),
+  { part: 'donor', kind: 'fog', off: [0, 0.1, 0], r: 0.07, rate: 24, from: 0.3, to: 0.8, secs: 3.2, size: 0.16 },
 ];
 const startup = [
   {
@@ -498,3 +501,10 @@ export const lab = {
     { id: 'fpt', name: 'Freeze–pump–thaw', steps: fpt }, { id: 'strip', name: 'Solvent removal', steps: strip }, { id: 'counter', name: 'Counterflow addition', steps: counter }],
   run, assess, estimate, preview, outcome,
 };
+
+// liquid nitrogen is never still: wherever its surface shows, cold vapour spills over the rim and sinks
+lab.mist = [
+  { part: 'dewarLn2', r: 0.05, rate: 8, size: 0.13, dense: 0.45, at: [0, 0.12, 0] },
+  { part: 'bathLn2', r: 0.06, rate: 8, size: 0.13, dense: 0.45, at: [0, 0.03, 0] },
+  { part: 'ln2Frost', r: 0.012, rate: 1.6, size: 0.055, dense: 0.24, at: [0, 0.03, 0] },
+];

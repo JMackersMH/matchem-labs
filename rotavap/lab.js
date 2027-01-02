@@ -1,3 +1,4 @@
+import { handsOn } from '../shared/workflow.js';
 // The rotary evaporator lab. The order and the reasons follow manufacturers' operating guidance and university
 // procedures for rotary evaporators (docs/SOURCES.md). Your own lab's procedure comes first.
 import { buildModel, POSES, VIEWS, INFO } from './model.js';
@@ -153,3 +154,26 @@ export const lab = {
   routes: Object.keys(SOLVENTS).map((id) => ({ id, name: SOLVENTS[id].name, steps })),
   run, assess, estimate, preview, outcome,
 };
+
+// a warm bath steams a little
+lab.mist = [{ part: 'bathWater', r: 0.1, rate: 2.2, rise: true, size: 0.12, dense: 0.15 }];
+
+// two more things done by hand where there was a question
+handsOn(lab, {
+  trapB: {
+    text: 'The bump trap is on the bench beside the evaporator. Fit it between the flask and the vapour duct, or leave it off.',
+    act: {
+      kind: 'do', prompt: 'Fit the bump trap, or carry on without it',
+      actions: [{ id: 'fit', target: 'bumpTrap', label: 'Fit the bump trap and clip it on', optional: true, pose: 'mounted:yes' }],
+      decide: [{ key: 'trapB', type: 'did', action: 'fit', yes: 'yes', no: 'no' }],
+    },
+  },
+  clip: {
+    text: 'The flask is on the joint, held only by your hand. The joint clips are on the bench.',
+    act: {
+      kind: 'do', prompt: 'Clip the joint, or trust the vacuum to hold it',
+      actions: [{ id: 'clip', target: 'clips', label: 'Put a clip on the joint', optional: true, pose: 'clip:yes', fx: { part: 'clips', kind: 'dip', axis: 'y', amp: 0.04, secs: 0.6 } }],
+      decide: [{ key: 'clip', type: 'did', action: 'clip', yes: 'yes', no: 'no' }],
+    },
+  },
+});

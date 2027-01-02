@@ -330,3 +330,19 @@ handsOn(lab, {
     },
   },
 });
+
+// choosing a holder is picking one up
+handsOn(lab, {
+  holder: {
+    text: 'Three holders are on the bench: a cavity holder, a zero-background silicon plate and a glass slide. Pick up the one this sample calls for.',
+    act: {
+      kind: 'do', prompt: 'Pick up a holder', anyOf: true,
+      actions: [
+        { id: 'cavity', target: 'cavity', label: 'The cavity holder, 27 mm', fx: { part: 'cavity', kind: 'dip', axis: 'y', amp: 0.05, secs: 0.7 } },
+        { id: 'zbg', target: 'zbg', label: 'The zero-background silicon plate', fx: { part: 'zbg', kind: 'dip', axis: 'y', amp: 0.05, secs: 0.7 } },
+        { id: 'slide', target: 'slide', label: 'The glass microscope slide', fx: { part: 'slide', kind: 'dip', axis: 'y', amp: 0.05, secs: 0.7 } },
+      ],
+      decide: [{ key: 'holder', type: 'first', map: { cavity: 'cavity', zbg: 'zbg', slide: 'slide' } }],
+    },
+  },
+});

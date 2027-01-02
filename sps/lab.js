@@ -199,3 +199,23 @@ handsOn(lab, {
     },
   },
 });
+
+// lining and insulating the die are things you do, or leave undone
+handsOn(lab, {
+  foil: {
+    text: 'The graphite foil is on the bench beside the die. Cut a strip for the bore and a disc for each punch and line the die, or load it bare.',
+    act: {
+      kind: 'do', prompt: 'Line the die, or leave it bare',
+      actions: [{ id: 'line', target: 'foil', label: 'Line the bore and both punches with graphite foil', optional: true, pose: 'foil:lined', fx: { part: 'foil', kind: 'dip', axis: 'y', amp: 0.04, secs: 0.7 } }],
+      decide: [{ key: 'foil', type: 'did', action: 'line', yes: 'lined', no: 'bare' }],
+    },
+  },
+  felt: {
+    text: 'The graphite felt sleeve is on the bench. Slide it over the die, or leave the die bare.',
+    act: {
+      kind: 'do', prompt: 'Sleeve the die, or leave it bare',
+      actions: [{ id: 'sleeve', target: 'felt', label: 'Slide the felt sleeve over the die', optional: true, pose: 'felt:yes' }],
+      decide: [{ key: 'felt', type: 'did', action: 'sleeve', yes: 'yes', no: 'no' }],
+    },
+  },
+});
