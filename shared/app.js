@@ -10,7 +10,7 @@ import { MATS, UI, checkParts, deflicker, BOARD_COPY } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn, dwell } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -1703,7 +1703,7 @@ export function startLab(lab, opts = {}) {
   }
   // the button labels turn to face the reader, and hide while a hand is busy holding something
   const tipQ = new THREE.Quaternion(), tipC = new THREE.Quaternion(), tipV = new THREE.Vector3(), tipP = new THREE.Vector3();
-  function tickTips() {
+  function tickTips(dt = 1 / 72) {
     camera.getWorldQuaternion(tipC);
     for (const c of rays) {
       const t = c.userData.tips;
@@ -1712,7 +1712,9 @@ export function startLab(lab, opts = {}) {
       if (!t.visible) continue;
       // A label shows only for a button a finger is resting on, and only while the wearer is looking at that
       // controller: the rest of the time the hands are bare. It fades in and out.
-      const looked = lookingAt(headPos().toArray(), camera.getWorldDirection(tipV).toArray(), t.getWorldPosition(tipP).toArray(), 22 * DEG, 0.9 * rig.scale.x);
+      // (and only after they have kept looking for a little over half a second: a glance past it shows nothing)
+      c.userData.looked = dwell(c.userData.looked || 0, lookingAt(headPos().toArray(), camera.getWorldDirection(tipV).toArray(), t.getWorldPosition(tipP).toArray(), 22 * DEG, 0.9 * rig.scale.x), dt);
+      const looked = c.userData.looked >= 0.6;
       t.getWorldQuaternion(tipQ).invert();
       for (const m of t.children) {
         const want = looked && fingerOn(m.userData.name, c.userData.pad) ? 1 : 0;
@@ -1885,7 +1887,7 @@ export function startLab(lab, opts = {}) {
       });
       lightButton(lit);
       btnGlow.material.opacity = 0.2 + 0.08 * Math.sin(clock.elapsedTime * 5);
-      tickTips();
+      tickTips(dt);
       // the board thins out as your head nears it, so it never blocks the view of what is behind it up close
       {
         const hM = BOARD_M * BOARD_H / BOARD_W;

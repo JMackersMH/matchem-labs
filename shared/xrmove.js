@@ -148,3 +148,6 @@ export function fingerOn(name, pad) {
   if (b && (b.touched || b.pressed || b.value > 0.05)) return true;
   return name === 'stick' && !!pad.axes && Math.hypot(pad.axes[2] || 0, pad.axes[3] || 0) > 0.15;
 }
+// A short look does not count: the time looked at builds while the wearer keeps looking and drains (three times as
+// fast) when they look away, so a glance past the controller shows nothing and a brief wobble off it is forgiven.
+export const dwell = (t, looking, dt, most = 1.2) => (looking ? Math.min(most, t + dt) : Math.max(0, t - 3 * dt));
