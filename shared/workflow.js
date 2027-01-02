@@ -369,6 +369,10 @@ export function checkLab(lab) {
     const ids = [...lab.intro, ...r.steps].map((s) => s.id);
     for (const id of new Set(ids)) if (ids.filter((x) => x === id).length > 1) errors.push('route ' + r.id + ' has two steps called ' + id);
   }
+  // a settings step's fields are numbers to step, or a pick from listed options: anything else cannot be drawn
+  for (const st of all) for (const fl of ((st.act || {}).kind === 'set' ? st.act.fields || [] : [])) {
+    if (fl.type !== 'number' && !(fl.type === 'select' && Array.isArray(fl.options) && fl.options.length)) errors.push('step ' + st.id + ': field ' + fl.key + " must be type 'number', or type 'select' with options");
+  }
   const usePose = (where, names) => {
     for (const n of [].concat(names || [])) {
       // a name like 'mounted:{holder}' is filled in from the reader's choices; some pose must start with its stem

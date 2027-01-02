@@ -9,7 +9,7 @@
 <style id="css"></style>
 </head>
 <body>
-<p class="noprint"><a href="index.html">Labs</a></p>
+<p class="noprint"><a id="home" href="index.html">Labs</a></p>
 <h1>Your runs</h1>
 <p class="foot noprint">The last thirty runs finished on this device, newest first. They are kept in this browser only: a run done in a headset is listed in the headset's browser.</p>
 <p class="noprint"><button id="print">Print or save as PDF</button><button id="clear">Clear the list</button></p>
@@ -18,6 +18,9 @@
 <script type="module">
 import { summaryBody, SUMMARY_CSS } from './shared/summary.js';
 document.getElementById('css').textContent = SUMMARY_CSS;
+// where "Labs" goes back to can be given in the address (?home=...): a plain relative path only
+const back = new URLSearchParams(location.search).get('home');
+if (back && /^[\w./#-]+$/.test(back) && !back.includes('//')) document.getElementById('home').href = back;
 const list = document.getElementById('list');
 function show() {
   let runs = [];

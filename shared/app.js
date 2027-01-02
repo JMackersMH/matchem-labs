@@ -934,7 +934,7 @@ export function startLab(lab, opts = {}) {
       h += `<div class="score">${esc(v.score)}</div><ul class="feedback">`;
       for (const f of v.feedback) h += `<li class="${f.ok ? 'ok' : 'bad'}"><b>${f.ok ? '' : ICON.alarm}${esc(f.title)}</b><span>${esc(f.text)}</span></li>`;
       h += '</ul>';
-      h += '<div class="keep"><button class="neutral sm" data-b="summary:print">Print or save as PDF</button><button class="neutral sm" data-b="summary:save">Download the summary</button><a class="quiet" href="' + (opts.home || '../index.html').replace(/[^/]*$/, 'runs.html') + '">Your runs</a></div>';
+      h += '<div class="keep"><button class="neutral sm" data-b="summary:print">Print or save as PDF</button><button class="neutral sm" data-b="summary:save">Download the summary</button><a class="quiet" href="' + (opts.runs || (opts.home || '../index.html').replace(/[^/]*$/, 'runs.html')) + '">Your runs</a></div>';
     }
     h += `<nav><button class="neutral" data-b="back" ${v.canBack ? '' : 'disabled'}>Back</button>`;
     h += v.last ? '<button class="primary" data-b="restart">Start again</button>' : `<button class="primary" data-b="next" ${v.canNext ? '' : 'disabled'}>Next</button>`;
