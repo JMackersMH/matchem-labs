@@ -10,7 +10,7 @@ import { MATS, UI, checkParts, deflicker, BOARD_COPY } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady } from './xrmove.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -1228,6 +1228,15 @@ export function startLab(lab, opts = {}) {
     stations.push(['whiteboard', 'Whiteboard']);
   }
   let atWhiteboard = false;
+  // The headset's own controllers, as the maker's published models (MIT, vendored under vendor/xr-profiles), with
+  // buttons that move as they are pressed. If they cannot be loaded, a plain stand-in shape is shown instead.
+  const realModels = kit
+    ? import('three/addons/webxr/XRControllerModelFactory.js').then(({ XRControllerModelFactory }) => {
+      const f = new XRControllerModelFactory();
+      f.setPath(new URL('../vendor/xr-profiles', import.meta.url).href);
+      return f;
+    }).catch(() => null)
+    : Promise.resolve(null);
   const rays = [];
   const dot = new THREE.Mesh(new THREE.SphereGeometry(0.009, 14, 10), new THREE.MeshBasicMaterial({ color: UI.gold, depthTest: false }));
   dot.renderOrder = 12;
@@ -1415,7 +1424,11 @@ export function startLab(lab, opts = {}) {
     beam.rotateX(-Math.PI / 2);
     beam.translate(0, 0, -1.25);
     const line = new THREE.Mesh(beam, new THREE.MeshBasicMaterial({ color: UI.gold, transparent: true, opacity: 0.85 }));
-    c.add(line);
+    // what is shown of the hand (its pointer, its controller) follows the tracked pose through a jitter filter
+    const aim = new THREE.Group();
+    aim.add(line);
+    rig.add(aim);
+    c.userData.aim = aim;
     c.userData.beam = line;
     rig.add(c);
     if (kit) {
@@ -1435,16 +1448,20 @@ export function startLab(lab, opts = {}) {
       const face1 = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.004, 12), pale), face2 = face1.clone();
       face1.position.set(-0.011, 0.021, 0.004); face1.rotation.x = 0.35;
       face2.position.set(0.011, 0.024, -0.002); face2.rotation.x = 0.35;
-      grip.add(body, head, stick, trig, squeeze, face1, face2);
+      const prim = new THREE.Group(), vis = new THREE.Group();
+      prim.add(body, head, stick, trig, squeeze, face1, face2);
+      vis.add(prim);
+      rig.add(vis);
       // what each button does, in a word, beside it (Settings can turn these off)
       const tips = new THREE.Group();
       const tip = (name, text, x, y, z) => {
-        const w = 0.012 + 0.0062 * text.length, h = 0.013;
+        const w = 0.009 + 0.0048 * text.length, h = 0.01;
         const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), labelMaterial({ id: 'tip:' + i + name, text, size: [w, h], ink: '#ffffff', bg: '#262b30', lit: true }));
         m.material.depthTest = false;
         m.renderOrder = 998;
         m.position.set(x, y, z);
         m.userData.x = x;
+        m.userData.name = name;
         tips.add(m);
         return m;
       };
@@ -1453,12 +1470,16 @@ export function startLab(lab, opts = {}) {
       tip('stick', 'Move', 0, 0.07, -0.03);
       tip('a', 'Menu', -0.05, 0.05, 0.03);
       tip('b', 'Hide', 0.055, 0.055, -0.005);
-      grip.add(tips);
+      vis.add(tips);
       c.userData.tips = tips;
-      grip.traverse((o) => { o.castShadow = false; });
       rig.add(grip);
-      c.userData.model = { grip, trig, squeeze };
-      grip.traverse((o) => { o.castShadow = false; });
+      c.userData.model = { grip, vis, prim, trig, squeeze, real: null };
+      realModels.then((f) => {
+        if (!f) return;
+        const real = f.createControllerModel(grip);      // it listens to the grip for which controller this is
+        vis.add(real);
+        c.userData.model.real = real;
+      });
     }
     Object.assign(c.userData, { trigger: false, grip: false, hand: '', isHand: false, pad: null, tap: null });
     const what = () => intent({ trigger: c.userData.trigger, grip: c.userData.grip, hand: c.userData.isHand });
@@ -1496,11 +1517,11 @@ export function startLab(lab, opts = {}) {
       c.userData.hand = src.handedness || '';
       c.userData.isHand = !!src.hand;
       if (c.userData.model) {
-        c.userData.model.grip.visible = !src.hand;
+        c.userData.model.vis.visible = !src.hand;
         // the grip button and its label sit on the outside of each hand
         const side = src.handedness === 'left' ? -1 : 1;
         c.userData.model.squeeze.userData.side = side;
-        for (const m of c.userData.tips.children) m.position.x = m.userData.x * side;
+        if (!c.userData.model.anchored) for (const m of c.userData.tips.children) m.position.x = m.userData.x * side;
       }
       line.visible = src.targetRayMode !== 'gaze';
     });
@@ -1550,7 +1571,7 @@ export function startLab(lab, opts = {}) {
     hold(c, { kind: 'part', pick, x: x && x.gesture ? x : null, node,
       home: { pos: node.position.clone(), quat: node.quaternion.clone() },
       start: node.getWorldPosition(new THREE.Vector3()),
-      offset: new THREE.Matrix4().copy(c.matrixWorld).invert().multiply(node.matrixWorld) });
+      offset: new THREE.Matrix4().copy(handOf(c).matrixWorld).invert().multiply(node.matrixWorld) });
     // something out of reach comes to the hand
     const h = held.get(c);
     if (kit && h && h.kind === 'part' && h.start.distanceTo(c.getWorldPosition(new THREE.Vector3())) > 0.3) {
@@ -1604,7 +1625,7 @@ export function startLab(lab, opts = {}) {
   };
   const gm = new THREE.Matrix4(), gs = new THREE.Vector3(), gi = new THREE.Matrix4();
   function follow(c, o, offset) {
-    gm.multiplyMatrices(c.matrixWorld, offset);
+    gm.multiplyMatrices(handOf(c).matrixWorld, offset);
     if (o.parent) { o.parent.updateMatrixWorld(true); gm.premultiply(gi.copy(o.parent.matrixWorld).invert()); }
     const s = o.scale.clone();
     gm.decompose(o.position, o.quaternion, gs);
@@ -1658,6 +1679,26 @@ export function startLab(lab, opts = {}) {
     }
   }
 
+  // Once the real controller model is there, the stand-in goes and each label moves to the button it names: found
+  // by the button's name in the model, then set a little way out from the controller's middle.
+  const TIP_NODES = { trigger: ['xr_standard_trigger_pressed_value', 'trigger'], grip: ['xr_standard_squeeze_pressed_value', 'squeeze'], stick: ['xr_standard_thumbstick_pressed_value', 'thumbstick'], a: ['a_button', 'x_button'], b: ['b_button', 'y_button'] };
+  function anchorTips(c) {
+    const m = c.userData.model;
+    m.anchored = true;
+    m.prim.visible = false;
+    m.real.traverse((o) => { o.castShadow = false; });
+    m.vis.updateMatrixWorld(true);
+    const mid = m.vis.worldToLocal(new THREE.Box3().setFromObject(m.real).getCenter(new THREE.Vector3()));
+    for (const t of c.userData.tips.children) {
+      let node = null;
+      for (const n of TIP_NODES[t.userData.name] || []) node = node || m.real.getObjectByName(n);
+      if (!node) continue;
+      const p = m.vis.worldToLocal(node.getWorldPosition(new THREE.Vector3()));
+      const out = p.clone().sub(mid);
+      if (out.lengthSq() < 1e-8) out.set(0, 1, 0);
+      t.position.copy(p).addScaledVector(out.normalize(), 0.032);
+    }
+  }
   // the button labels turn to face the reader, and hide while a hand is busy holding something
   const tipQ = new THREE.Quaternion(), tipC = new THREE.Quaternion();
   function tickTips() {
@@ -1671,8 +1712,25 @@ export function startLab(lab, opts = {}) {
       for (const m of t.children) m.quaternion.copy(tipQ).multiply(tipC);
     }
   }
+  // Each frame the shown pointer and controller close some of the gap to the tracked pose: little when the hand is
+  // still (under a millimetre, a quarter of a degree), all of it once the hand really moves.
+  function tickSteady(dt) {
+    for (const c of rays) {
+      const a = c.userData.aim;
+      a.position.lerp(c.position, steady(a.position.distanceTo(c.position), 0.0008, 0.012, dt));
+      a.quaternion.slerp(c.quaternion, steady(a.quaternion.angleTo(c.quaternion), 0.25 * DEG, 3 * DEG, dt));
+      a.updateMatrixWorld(true);
+      const m = c.userData.model;
+      if (!m) continue;
+      m.vis.position.lerp(m.grip.position, steady(m.vis.position.distanceTo(m.grip.position), 0.0008, 0.012, dt));
+      m.vis.quaternion.slerp(m.grip.quaternion, steady(m.vis.quaternion.angleTo(m.grip.quaternion), 0.25 * DEG, 3 * DEG, dt));
+    }
+  }
+  // the hand as the wearer sees it (steadied) in a headset; as tracked otherwise
+  const handOf = (c) => (renderer.xr.isPresenting && c.userData.aim ? c.userData.aim : c);
   const m4 = new THREE.Matrix4();
-  function controllerRay(c) {
+  function controllerRay(c0) {
+    const c = handOf(c0);
     c.updateMatrixWorld(true);
     m4.identity().extractRotation(c.matrixWorld);
     const ray = new THREE.Ray();
@@ -1799,8 +1857,9 @@ export function startLab(lab, opts = {}) {
     if (!renderer.xr.isPresenting) controls.update();
     else {
       if (ar.on && !ar.placed && ++ar.frames > 4) arPlace(false);
+      tickSteady(dt);
       tickSticks(dt);
-      for (const c of rays) if (c.userData.model) { c.userData.model.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = (c.userData.grip ? 0.016 : 0.02) * (c.userData.model.squeeze.userData.side || 1); }
+      for (const c of rays) if (c.userData.model) { const m = c.userData.model; if (m.real && m.real.children.length && !m.anchored) anchorTips(c); m.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = (c.userData.grip ? 0.016 : 0.02) * (c.userData.model.squeeze.userData.side || 1); }
       if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
       if (xrFrame % 30 === 11) boardClear();          // you walked, or something moved: keep the board in front of things
       tickBoard(dt);
@@ -1913,7 +1972,7 @@ export function startLab(lab, opts = {}) {
   enterStep(false);
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
-  const xr = { rays, board, held, rig, opt, kit, tickFade, faded, keepSolid, workable, tickBoard, boardGoal, wallBoard: () => wallBoard, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
+  const xr = { rays, board, held, rig, opt, kit, tickSteady, realModels, anchorTips, tickFade, faded, keepSolid, workable, tickBoard, boardGoal, wallBoard: () => wallBoard, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
     drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, plain: !renderer.xr.isPresenting, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
   window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
   return window.__lab;

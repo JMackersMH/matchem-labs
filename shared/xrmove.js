@@ -119,3 +119,14 @@ export function uprightPull(tilt, full = 4 * Math.PI / 180, none = 12 * Math.PI 
   const t = (tilt - full) / (none - full);
   return 1 - t * t * (3 - 2 * t);
 }
+
+// ---- a steady hand. Tracking jitters by a millimetre or a fraction of a degree even when the hand is still, and
+// at the end of a two-metre pointer that is a visible shake. What is shown (the controller, the pointer) follows the
+// tracked pose through this: when the pose has barely moved it is followed only a little each frame (the jitter is
+// averaged away); once it has moved by more than `fast` it is followed at once (no lag on a real movement).
+// diff is how far the shown pose is from the tracked one; returns how much of that gap to close this frame (0..1).
+export function steady(diff, slow, fast, dt = 1 / 72, least = 0.14) {
+  const t = Math.min(1, Math.max(0, (diff - slow) / (fast - slow)));
+  const a = least + (1 - least) * t * t * (3 - 2 * t);
+  return 1 - Math.pow(1 - a, dt * 72);           // the same feel at 72, 90 or 120 frames a second
+}
