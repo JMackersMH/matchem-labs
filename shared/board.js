@@ -27,7 +27,7 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   const hits = [];
   C = xr.light ? UI_LIGHT : UI;
   const W = BOARD_W, H = BOARD_H - BOARD_BAR;
-  ctx.setTransform(BOARD_PX, 0, 0, BOARD_PX, 0, 0);
+  ctx.setTransform(xr.px || BOARD_PX, 0, 0, xr.px || BOARD_PX, 0, 0);
   ctx.clearRect(0, 0, W, BOARD_H);
   ctx.fillStyle = C.panel;
   ctx.fillRect(0, 0, W, BOARD_H);
@@ -40,7 +40,7 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   ctx.textAlign = 'left';
   ctx.font = '500 22px Figtree, system-ui, sans-serif';
   if (!xr.plain) {       // on a screen the board is only the whiteboard's copy: nothing there to grip or wear
-    ctx.fillText(xr.wrist ? 'On your wrist' : 'Grip the board to move it', PAD + 56, BOARD_BAR / 2 + 1);
+    ctx.fillText(xr.wrist ? 'On your wrist' : xr.dragging ? 'Stick: further or nearer' : xr.pinned ? 'Pinned here · grip to move' : 'Grip the board to move it', PAD + 56, BOARD_BAR / 2 + 1);
     const bar = (id, label, x, w) => {
       ctx.fillStyle = C.head;
       ctx.fillRect(x, 8, w, BOARD_BAR - 16);
@@ -55,7 +55,23 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
     if (!xr.wrist) bar('board:here', 'Bring here', W - PAD - 200 - 12 - 150, 150);
     if (xr.kit) bar('xr:settings', xr.settings ? 'Back to steps' : 'Settings', W - PAD - 200 - 12 - 150 - 12 - 170, 170);
   }
+  if (xr.tabs) {         // the whiteboard: the step in hand, or the whole method to page through
+    const tab = (id, label, x, w, on) => {
+      ctx.fillStyle = on ? C.action : C.head;
+      ctx.fillRect(x, 6, w, BOARD_BAR - 12);
+      ctx.fillStyle = on ? '#FFFFFF' : C.ink;
+      ctx.font = '600 22px Figtree, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + w / 2, BOARD_BAR / 2 + 1);
+      ctx.textAlign = 'left';
+      hits.push({ id, x, y: 0, w, h: BOARD_BAR });
+    };
+    tab('wall:step', 'This step', W - PAD - 2 * 220 - 12, 220, !xr.method);
+    tab('wall:method', 'The whole method', W - PAD - 220, 220, !!xr.method);
+  }
   ctx.translate(0, BOARD_BAR);
+  if (xr.method) { drawMethod(ctx, v, xr.method, hits); return hits; }
+  if (xr.teach) { drawTeach(ctx, xr, hits); return hits; }
   if (xr.settings) { drawSettings(ctx, xr, hits); return hits; }
   ctx.fillStyle = C.head;
   ctx.fillRect(0, 0, W, 96);
@@ -173,6 +189,7 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   if (v.feedback) {
     text(v.score, 30, C.gold, '700');
     for (const f of v.feedback) text((f.ok ? '' : '◆ ') + f.title, 26, f.ok ? C.open : C.bad, '500', 1.45);
+    if (room() > 40) text('Kept under "Your runs" on the labs page, on this headset.', 22, C.dim);
   }
   if (note && room() > 90) {
     y += 8;
@@ -188,6 +205,115 @@ export function drawBoard(ctx, v, chartCanvas, note, xr = {}) {
   return hits;
 }
 
+
+// The controls, learnt by doing: what the first visit to a headset shows. Each line is ticked when the wearer has
+// done it once. `o` is their settings (walking or jumping), `ar` whether the lab stands in their own room (where
+// they walk on their own feet, so there is nothing to learn about moving).
+export function teachList(o = {}, ar = false) {
+  const list = [['press', 'Press a button', 'Point at "I can press" below and pull the trigger (front finger).']];
+  if (!ar) {
+    list.push(o.move === 'smooth' ? ['jump', 'Walk', 'Push the stick of your other hand the way you want to go.'] : ['jump', 'Jump to a spot', 'Push a stick forward, aim the arc at the floor, let go.']);
+    list.push(['turn', 'Turn round', 'Flick a stick left or right.']);
+  }
+  list.push(['move', 'Move this board', 'Point at it, hold the grip (middle finger) and move your hand.']);
+  list.push(['grab', 'Pick something up', 'Point at a small thing. Hold grip and trigger together; let go to put it back.']);
+  return list.map(([id, title, how]) => ({ id, title, how }));
+}
+function drawTeach(ctx, xr, hits) {
+  const W = BOARD_W, H = BOARD_H - BOARD_BAR, rows = teachList(xr.opt, !!xr.ar), did = xr.teach.did;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = '600 44px Figtree, system-ui, sans-serif';
+  ctx.fillText('The controls', PAD, 66);
+  ctx.fillStyle = C.dim;
+  ctx.font = '400 28px Figtree, system-ui, sans-serif';
+  ctx.fillText('Try each one. It is ticked when you have done it.', PAD, 118);
+  let y = 164;
+  for (const r of rows) {
+    const ok = !!did[r.id];
+    ctx.fillStyle = ok ? C.btnHot : C.btn;
+    ctx.fillRect(PAD, y, W - 2 * PAD, 136);
+    ctx.strokeStyle = ok ? C.gold : C.rule; ctx.lineWidth = ok ? 4 : 2;
+    ctx.strokeRect(PAD + 2, y + 2, W - 2 * PAD - 4, 132);
+    ctx.strokeStyle = ok ? C.action : C.dim; ctx.lineWidth = 4;
+    ctx.strokeRect(PAD + 24, y + 42, 52, 52);
+    if (ok) { ctx.fillStyle = C.action; ctx.font = '700 44px Figtree, system-ui, sans-serif'; ctx.fillText('✓', PAD + 32, y + 70); }
+    ctx.fillStyle = C.ink;
+    ctx.font = '600 34px Figtree, system-ui, sans-serif';
+    ctx.fillText(r.title, PAD + 104, y + 46);
+    ctx.fillStyle = C.dim;
+    ctx.font = '400 25px Figtree, system-ui, sans-serif';
+    wrap(ctx, r.how, W - 2 * PAD - 128).slice(0, 2).forEach((l, i) => ctx.fillText(l, PAD + 104, y + 88 + i * 30));
+    y += 150;
+  }
+  const btn = (id, label, by, primary) => {
+    ctx.fillStyle = primary ? C.action : C.btn;
+    ctx.fillRect(PAD, by, W - 2 * PAD, 84);
+    ctx.strokeStyle = C.rule; ctx.lineWidth = 2; ctx.strokeRect(PAD + 1, by + 1, W - 2 * PAD - 2, 82);
+    ctx.fillStyle = primary ? '#FFFFFF' : C.ink;
+    ctx.font = '600 32px Figtree, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, W / 2, by + 43);
+    ctx.textAlign = 'left';
+    hits.push({ id, x: PAD, y: by + BOARD_BAR, w: W - 2 * PAD, h: 84 });
+  };
+  if (!did.press) btn('teach:press', 'I can press', y + 6, false);
+  ctx.fillStyle = C.dim;
+  ctx.font = '400 24px Figtree, system-ui, sans-serif';
+  const notes = ['Grip alone, then twist your wrist: turns a tap or a knob.', 'Y or B hides this board. X or A brings it to you.', 'With no controllers: pinch finger and thumb to press.'];
+  notes.forEach((t, i) => ctx.fillText(t, PAD, y + 124 + i * 34));
+  const all = rows.every((r) => did[r.id]);
+  btn('teach:done', all ? 'Start the job' : 'Skip the rest and start', H - 112, true);
+}
+
+// The whole method, on the whiteboard: every step of the job in order, the ones done ticked, the one in hand marked,
+// a page at a time. In practice the steps still to come are not given away.
+function drawMethod(ctx, v, m, hits) {
+  const W = BOARD_W, H = BOARD_H - BOARD_BAR;
+  ctx.fillStyle = C.head;
+  ctx.fillRect(0, 0, W, 96);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.ink;
+  ctx.font = '600 38px Figtree, system-ui, sans-serif';
+  ctx.fillText(v.lab, PAD, 50);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = C.dim;
+  ctx.font = '30px Figtree, system-ui, sans-serif';
+  ctx.fillText(`Page ${m.page + 1} of ${m.pages}`, W - PAD, 50);
+  ctx.textAlign = 'left';
+  let y = 120;
+  if (!m.rows.length) { ctx.fillStyle = C.dim; ctx.font = '30px Figtree, system-ui, sans-serif'; ctx.fillText('Choose what to do first: the steps are listed here after that.', PAD, y + 20); }
+  for (const r of m.rows) {
+    if (r.now) { ctx.fillStyle = C.btnHot; ctx.fillRect(PAD - 12, y, W - 2 * PAD + 24, 84); ctx.fillStyle = C.action; ctx.fillRect(PAD - 12, y, 8, 84); }
+    ctx.fillStyle = r.done ? C.action : r.now ? C.ink : C.dim;
+    ctx.font = '600 30px Figtree, system-ui, sans-serif';
+    ctx.fillText(r.done ? '✓' : String(r.n), PAD + 10, y + 43);
+    ctx.fillStyle = r.hidden ? C.off : r.done ? C.dim : C.ink;
+    ctx.font = `${r.now ? '700' : '500'} 30px Figtree, system-ui, sans-serif`;
+    let t = r.hidden ? 'Still to come' : r.title;
+    while (t.length > 4 && ctx.measureText(t).width > W - 2 * PAD - 300) t = t.slice(0, -2).trimEnd() + '…';
+    ctx.fillText(t, PAD + 74, y + 43);
+    if (r.place && !r.hidden) { ctx.textAlign = 'right'; ctx.fillStyle = C.dim; ctx.font = '400 24px Figtree, system-ui, sans-serif'; ctx.fillText(r.place, W - PAD, y + 43); ctx.textAlign = 'left'; }
+    ctx.fillStyle = C.rule;
+    ctx.fillRect(PAD, y + 90, W - 2 * PAD, 2);
+    y += 94;
+  }
+  y = H - 132;
+  const bw = (W - 3 * PAD) / 2;
+  const btn = (id, label, x, off) => {
+    ctx.fillStyle = off ? C.btnOff : C.btn;
+    ctx.fillRect(x, y, bw, 92);
+    ctx.strokeStyle = C.rule; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, bw - 2, 90);
+    ctx.fillStyle = off ? C.off : C.ink;
+    ctx.font = '500 34px Figtree, system-ui, sans-serif';
+    ctx.fillText(label, x + 16, y + 46);
+    if (!off) hits.push({ id, x, y: y + BOARD_BAR, w: bw, h: 92 });
+  };
+  btn('wall:page:-1', 'Earlier steps', PAD, m.page <= 0);
+  btn('wall:page:1', 'Later steps', 2 * PAD + bw, m.page >= m.pages - 1);
+}
 
 // The settings page of the board: how you move, how you turn, your height, which hand, and where to go.
 function drawSettings(ctx, xr, hits) {
@@ -232,6 +358,9 @@ function drawSettings(ctx, xr, hits) {
     row('Board', 'Light or dark.', [['xr:set:board:light', 'Light', o.board === 'light'], ['xr:set:board:dark', 'Dark', o.board !== 'light']], true);
     row('Button labels', 'Look at a hand, touch a button.', [['xr:set:tips:1', 'On', o.tips], ['xr:set:tips:0', 'Off', !o.tips]], true);
     row('Sharpness', 'From the next time you enter.', [['xr:set:sharp:standard', 'Standard', o.sharp !== 'high'], ['xr:set:sharp:high', 'High', o.sharp === 'high']], true);
+    row('Frame rate', 'A readout over the board.', [['xr:set:fps:1', 'Show', o.fps], ['xr:set:fps:0', 'Hide', !o.fps]], true);
+    row('Board stays', 'With you, or where you put it.', [['xr:set:pin:0', 'With me', !o.pin], ['xr:set:pin:1', 'Pinned', o.pin]], true);
+    row('The controls', 'A half-minute run through.', [['xr:teach', 'Show me', false]], true);
   };
   const foot = (text) => {
     if (col) { y += 162; col = 0; }

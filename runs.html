@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your runs · VR MatChem</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style id="css"></style>
+</head>
+<body>
+<p class="noprint"><a href="index.html">Labs</a></p>
+<h1>Your runs</h1>
+<p class="foot noprint">The last thirty runs finished on this device, newest first. They are kept in this browser only: a run done in a headset is listed in the headset's browser.</p>
+<p class="noprint"><button id="print">Print or save as PDF</button><button id="clear">Clear the list</button></p>
+<div id="list"></div>
+<p class="foot">Teaching simulations: the data are generated. Your facility's own procedures come first.</p>
+<script type="module">
+import { summaryBody, SUMMARY_CSS } from './shared/summary.js';
+document.getElementById('css').textContent = SUMMARY_CSS;
+const list = document.getElementById('list');
+function show() {
+  let runs = [];
+  try { runs = JSON.parse(localStorage.getItem('vd-runs') || '[]'); } catch (e) { /* no storage here */ }
+  list.innerHTML = runs.length ? runs.map((r) => summaryBody(r)).join('') : '<p>No finished runs yet. Work a lab through to its result and it is listed here.</p>';
+}
+document.getElementById('print').addEventListener('click', () => print());
+document.getElementById('clear').addEventListener('click', () => { if (confirm('Clear every run kept on this device?')) { try { localStorage.removeItem('vd-runs'); } catch (e) { /* no storage here */ } show(); } });
+show();
+</script>
+</body>
+</html>

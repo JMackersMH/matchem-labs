@@ -10,7 +10,9 @@ import { MATS, UI, checkParts, deflicker, BOARD_COPY } from './parts.js';
 import { Workflow, checkLab } from './workflow.js';
 import { Chart } from './chart.js';
 import { drawBoard, BOARD_W, BOARD_H, BOARD_PX, BOARD_BAR } from './board.js';
-import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn, dwell } from './xrmove.js';
+import { arc, inBounds, rigAfterTeleport, rigAfterTurn, intent, yawOf, facingTurn, poked, stride, arRig, arFacing, arDrag, followPast, uprightPull, steady, lookingAt, fingerOn, dwell, pace, newPace, reach, methodPage } from './xrmove.js';
+import { still } from './static.js';
+import { summaryOf, keepRun, summaryPage } from './summary.js';
 import { makeRope, movePins, stepRope, settleRope, kickRope } from './rope.js';
 
 const DEG = Math.PI / 180;
@@ -255,6 +257,98 @@ export function startLab(lab, opts = {}) {
     nodes.set(p.id, o);
     base.set(p.id, { pos: o.position.clone(), rot: o.rotation.clone(), scale: o.scale.clone(), show: o.visible });
   }
+  // ---- welding. A headset draws every separate part twice, many times a second, and most of a lab's five hundred
+  // parts never move. Those (static.js finds them) are drawn as one piece per material. Each part itself stays in
+  // the model, unseen, on a layer of its own: it still answers a pointer, is still measured, and comes back as
+  // itself (`lift`) for as long as it has to look different from its neighbours: glowing, pulsing, or faded.
+  const HID_LAYER = 4;
+  const welds = [];
+  {
+    root.updateMatrixWorld(true);
+    const ok = opts.weld === false || /[?&]weld=0/.test(location.search) ? new Set() : still(lab, MATS), buckets = new Map();
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const roomTop = new Set();
+    for (const p of lab.parts) { if (p.id === 'bench') break; if (!p.in) roomTop.add(p.id); }
+    const byId = new Map(lab.parts.map((p) => [p.id, p]));
+    for (const p of lab.parts) {
+      if (!ok.has(p.id)) continue;
+      const m = nodes.get(p.id);
+      let top = p; while (top.in) top = byId.get(top.in);
+      const cls = roomTop.has(top.id) ? (/^(floor|roomWalkLine)/.test(top.id) ? 'floor' : 'room') : '';
+      const key = m.material.uuid + '|' + cls + '|' + (m.castShadow ? 1 : 0) + (m.receiveShadow ? 1 : 0);
+      if (!buckets.has(key)) buckets.set(key, { cls, list: [] });
+      buckets.get(key).list.push(m);
+    }
+    const rel = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3();
+    for (const { cls, list } of buckets.values()) {
+      if (list.length < 2) continue;
+      let nv = 0, ni = 0;
+      for (const m of list) { nv += m.geometry.attributes.position.count; ni += m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count; }
+      const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
+      const w = { cls, out: new Set(), dirty: false, full: null, mesh: null };
+      let vo = 0, io = 0;
+      for (const m of list) {
+        const g = m.geometry, gp = g.attributes.position, gn = g.attributes.normal, gu = g.attributes.uv;
+        rel.multiplyMatrices(inv, m.matrixWorld);
+        nm.getNormalMatrix(rel);
+        const flip = rel.determinant() < 0;
+        for (let i = 0; i < gp.count; i++) {
+          v.fromBufferAttribute(gp, i).applyMatrix4(rel).toArray(pos, (vo + i) * 3);
+          v.fromBufferAttribute(gn, i).applyMatrix3(nm).normalize().toArray(nor, (vo + i) * 3);
+          if (gu) { uv[(vo + i) * 2] = gu.getX(i); uv[(vo + i) * 2 + 1] = gu.getY(i); }
+        }
+        const n = g.index ? g.index.count : gp.count;
+        for (let k = 0; k < n; k += 3) {
+          const a = g.index ? g.index.getX(k) : k, b = g.index ? g.index.getX(k + 1) : k + 1, c = g.index ? g.index.getX(k + 2) : k + 2;
+          idx[io + k] = vo + a; idx[io + k + 1] = vo + (flip ? c : b); idx[io + k + 2] = vo + (flip ? b : c);
+        }
+        m.userData.weld = { w, start: io, count: n };
+        m.userData.lifted = 0;
+        m.layers.set(HID_LAYER);
+        vo += gp.count; io += n;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      w.full = idx.slice();
+      w.mesh = new THREE.Mesh(g, list[0].material);
+      w.mesh.castShadow = list[0].castShadow;
+      w.mesh.receiveShadow = list[0].receiveShadow;
+      w.mesh.userData.welded = true;
+      w.mesh.raycast = () => {};            // the parts themselves answer a pointer
+      w.mesh.name = 'welded:' + cls;
+      root.add(w.mesh);
+      welds.push(w);
+    }
+  }
+  function lift(m) {
+    const k = m.userData.weld;
+    if (!k || m.userData.lifted++) return;
+    m.layers.set(0); k.w.out.add(m); k.w.dirty = true;
+  }
+  function drop(m) {
+    const k = m.userData.weld;
+    if (!k || m.userData.loose || !m.userData.lifted || --m.userData.lifted) return;
+    m.layers.set(HID_LAYER); k.w.out.delete(m); k.w.dirty = true;
+  }
+  // a part that turns out to move after all (a run spins it, a hand picks it up) leaves the weld for good
+  function unweld(o) {
+    if (o) o.traverse((m) => { if (m.userData.weld && !m.userData.loose) { if (!m.userData.lifted) lift(m); m.userData.loose = true; } });
+    return o;
+  }
+  const live = (id) => unweld(nodes.get(id));
+  function flushWelds() {
+    for (const w of welds) {
+      if (!w.dirty) continue;
+      const ix = w.mesh.geometry.index;
+      ix.array.set(w.full);
+      for (const m of w.out) ix.array.fill(0, m.userData.weld.start, m.userData.weld.start + m.userData.weld.count);
+      ix.needsUpdate = true;
+      w.dirty = false;
+    }
+  }
   // ---- hoses and cables: each is a simulated rope whose ends ride on whatever they are plugged into
   const RING = 8, v3 = new THREE.Vector3(), v3b = new THREE.Vector3();
   function ropePins(p) {
@@ -372,6 +466,7 @@ export function startLab(lab, opts = {}) {
   }
 
   const ambient = new Map();
+  let stirredSoon = () => {};          // set by the loop: the model has changed, so its shadows are redrawn
   function tickAmbient(dt) {
     for (const m of ambient.values()) {
       if (m.spin) m.o.rotation[m.spin[0]] += m.spin[1] * 2 * Math.PI * dt;
@@ -393,7 +488,7 @@ export function startLab(lab, opts = {}) {
       const pose = lab.poses[name];
       if (!pose) continue;
       for (const [id, to] of Object.entries(pose)) {
-        const o = nodes.get(id);
+        const o = live(id);
         if (!o) continue;
         if (to.show != null) o.visible = to.show;
         // things that keep moving while this pose holds: a turning flask (spin: [axis, turns a second]), bubbles
@@ -439,6 +534,7 @@ export function startLab(lab, opts = {}) {
     }
     ambient.clear();
     aftermath = false;
+    stirredSoon();
     for (const [id, l] of labels) setLabel(id, l.base);
     const steps = wf.steps;
     for (let j = 0; j <= wf.i && j < steps.length; j++) {
@@ -539,10 +635,11 @@ export function startLab(lab, opts = {}) {
     if (!fxs.length) { then(); return; }
     let left = fxs.length;
     for (const fx of fxs) {
-      const o = nodes.get(fx.part);
+      const o = live(fx.part);
       const p0 = o.position.clone(), r0 = o.rotation.clone(), s0 = o.scale.clone(), v0 = o.visible;
       let fogged = 0;
       const secs = fx.secs || 1.4, amp = fx.amp || 0.01, ax = fx.axis || 'y';
+      if (fx.kind === 'fog') hiss(o, secs * ((fx.to ?? 1) - (fx.from ?? 0)) + 0.6); else if (fx.kind === 'puff') hiss(o, 0.9, 0.12);
       tween(secs, (k) => {
         const w = Math.sin(Math.PI * k);
         if (fx.kind === 'stir') {
@@ -613,12 +710,12 @@ export function startLab(lab, opts = {}) {
   // in a headset, what a controller is aimed at lights up a little before you press or grab it
   const hovered = [], hoverMats = new Map();
   let hoverKey = '';
-  function clearHover() { unfade(); for (const [m, own] of hovered) m.material = own; hovered.length = 0; hoverKey = ''; }
+  function clearHover() { unfade(); for (const [m, own] of hovered) { m.material = own; drop(m); } hovered.length = 0; hoverKey = ''; }
   // ---- seeing through what your head is in. Lean or walk into a cabinet, a bench or a flask and, instead of the
   // inside of its walls cutting across your view, it turns to a faint ghost of itself until you are out again.
   // (Each part is tested in its own frame, so a long thin thing at an angle is not mistaken for a big box.)
   const faded = [], fadeMats = new Map(), fadeV = new THREE.Vector3(), fadeS = new THREE.Vector3();
-  function unfade() { for (const [m, own] of faded) m.material = own; faded.length = 0; }
+  function unfade() { for (const [m, own] of faded) { m.material = own; drop(m); } faded.length = 0; }
   // What stays solid however close your head comes: anything a step has you carry, pour, shake, pull or turn, and
   // anything small enough to pick up (a vial, a flask, a spatula, a dewar, a tap).
   const handled = new Set();
@@ -658,6 +755,7 @@ export function startLab(lab, opts = {}) {
       }
       faded.push([m, own]);
       m.material = fadeMats.get(own);
+      lift(m);
     }
   }
   let fadeFrame = 0;
@@ -671,12 +769,13 @@ export function startLab(lab, opts = {}) {
       if (!hoverMats.has(m.material)) { const g = m.material.clone(); g.emissive = new THREE.Color('#0b6a9c'); g.emissiveIntensity = 0.55; hoverMats.set(m.material, g); }
       hovered.push([m, m.material]);
       m.material = hoverMats.get(m.material);
+      lift(m);
     });
   }
   const glowing = [];       // [mesh, its own material]
   function setMarks(picks) {
     clearHover();
-    for (const [m, own] of glowing) m.material = own;
+    for (const [m, own] of glowing) { m.material = own; drop(m); }
     glowing.length = 0;
     marked = [].concat(picks || []);
     for (const pick of marked) {
@@ -687,6 +786,7 @@ export function startLab(lab, opts = {}) {
           g.emissive = new THREE.Color(ACCENT.dark);
           glowing.push([m, m.material]);
           m.material = g;
+          lift(m);
         });
       }
     }
@@ -719,9 +819,10 @@ export function startLab(lab, opts = {}) {
 
   // ---- tapping parts
   const raycaster = new THREE.Raycaster();
+  raycaster.layers.enable(HID_LAYER);       // welded parts are unseen but still there to point at
   function meshesShown() {
     const out = [];
-    (function walk(n) { if (!n.visible) return; if (n.isMesh) out.push(n); for (const c of n.children) walk(c); })(root);
+    (function walk(n) { if (!n.visible || n.userData.welded) return; if (n.isMesh) out.push(n); for (const c of n.children) walk(c); })(root);
     return out;
   }
   function pickAlong(ray, quiet = false) {
@@ -765,6 +866,8 @@ export function startLab(lab, opts = {}) {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
     const r = renderer.domElement.getBoundingClientRect();
     raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const onWall = boardHit(raycaster.ray.clone());
+    if (onWall && onWall.wall) { if (onWall.id) press(onWall.id); return; }
     const pick = pickAlong(raycaster.ray.clone());
     if (pick) tapped(pick); else toastEl.hidden = true;
   });
@@ -831,6 +934,7 @@ export function startLab(lab, opts = {}) {
       h += `<div class="score">${esc(v.score)}</div><ul class="feedback">`;
       for (const f of v.feedback) h += `<li class="${f.ok ? 'ok' : 'bad'}"><b>${f.ok ? '' : ICON.alarm}${esc(f.title)}</b><span>${esc(f.text)}</span></li>`;
       h += '</ul>';
+      h += '<div class="keep"><button class="neutral sm" data-b="summary:print">Print or save as PDF</button><button class="neutral sm" data-b="summary:save">Download the summary</button><a class="quiet" href="' + (opts.home || '../index.html').replace(/[^/]*$/, 'runs.html') + '">Your runs</a></div>';
     }
     h += `<nav><button class="neutral" data-b="back" ${v.canBack ? '' : 'disabled'}>Back</button>`;
     h += v.last ? '<button class="primary" data-b="restart">Start again</button>' : `<button class="primary" data-b="next" ${v.canNext ? '' : 'disabled'}>Next</button>`;
@@ -864,16 +968,47 @@ export function startLab(lab, opts = {}) {
       marker.material.color.set(ACCENT[look]);
       return;
     }
+    if (id.startsWith('summary:')) {
+      // the finished run as a page of its own, with its chart: opened to print, or saved as a file
+      const sum = summaryOf(wf, new Date().toISOString());
+      let pic = '';
+      try { pic = lastRun || showsChart() ? chart.canvas.toDataURL('image/png') : ''; } catch (e) { /* no picture */ }
+      const page = summaryPage(sum, pic);
+      if (id === 'summary:print') { const w = window.open('', '_blank'); if (w) { w.document.write(page); w.document.close(); } }
+      else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
+        a.download = `${lab.id}-run-summary.html`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+      return;
+    }
+    if (id.startsWith('wall:')) {
+      const [, what, by] = id.split(':');
+      if (what === 'step') { wallMethod = false; wallPage = null; }
+      if (what === 'method') { wallMethod = true; wallPage = null; }
+      if (what === 'page') wallPage = methodPage(wf.steps, wf.i, wallPage).page + +by;
+      boardDirty = true;
+      return;
+    }
+    if (id.startsWith('teach:')) {
+      if (id === 'teach:press') teachDid('press');
+      else { teach = null; opt.taught = true; saveOpt(); boardDirty = true; }
+      return;
+    }
+    if (id === 'xr:teach') { teach = { did: {} }; settings = false; boardDirty = true; return; }
     if (id === 'board:wrist') { if (wrist) boardHere(); else boardToWrist(); boardPlaced = true; return; }
     if (id === 'board:here') { boardHere(); boardPlaced = true; return; }
     if (id.startsWith('xr:')) {
       const [, what, key, val] = id.split(':');
       if (what === 'settings') settings = !settings;
       if (what === 'set') {
-        opt[key] = key === 'blink' || key === 'sound' || key === 'seated' || key === 'tips' ? val === '1' : val;
+        opt[key] = val === '1' || val === '0' ? val === '1' : val;
         if (key === 'sharp') sharpen();
         if (key === 'seated') rig.position.y = floorY();
         if (key === 'hand') { if (wrist) boardToWrist(); else boardHere(); }
+        if (key === 'pin') { pin.set = false; if (!opt.pin) { boardWanted(); boardGoal.set = false; } }
       }
       if (what === 'height') { opt.height = Math.max(-0.3, Math.min(0.6, +(opt.height + 0.1 * +key).toFixed(2))); rig.position.y = floorY(); }
       if (what === 'ar') {
@@ -949,6 +1084,13 @@ export function startLab(lab, opts = {}) {
     envSoon();
     toastEl.hidden = true;
     boardNote = null;
+    // a finished run is kept on this device (the last thirty): "Your runs" on the labs page lists them
+    if ((s.act || {}).kind === 'result') {
+      try {
+        const list = keepRun(JSON.parse(localStorage.getItem('vd-runs') || '[]'), summaryOf(wf, new Date().toISOString()));
+        localStorage.setItem('vd-runs', JSON.stringify(list));
+      } catch (e) { /* no storage here */ }
+    }
   }
 
   // ---- the measurement: the model moves, the data draws itself on the PC and in the panel
@@ -958,10 +1100,10 @@ export function startLab(lab, opts = {}) {
     render();
     applyPose(run.pose, true);
     chart.set(run.data);
-    const starts = (run.motion || []).map((m) => ({ m, o: nodes.get(m.part) }));
+    const starts = (run.motion || []).map((m) => ({ m, o: live(m.part) }));
     spinning.length = 0;
-    for (const s of run.spin || []) spinning.push({ o: nodes.get(s.part), prop: s.prop, rate: s.rps * 2 * Math.PI });
-    const shakes = (run.shake || []).map((s) => ({ s, o: nodes.get(s.part), y0: nodes.get(s.part).position[s.prop] }));
+    for (const s of run.spin || []) spinning.push({ o: live(s.part), prop: s.prop, rate: s.rps * 2 * Math.PI });
+    const shakes = (run.shake || []).map((s) => ({ s, o: live(s.part), y0: nodes.get(s.part).position[s.prop] }));
     const pending = [...(run.events || [])].sort((a, b) => a.at - b.at);
     tween(run.secs, (k) => {
       // what goes wrong, goes wrong where the reader can see it: a flask that bumps, a die that cracks
@@ -1010,10 +1152,51 @@ export function startLab(lab, opts = {}) {
   board.renderOrder = 999;      // the very last thing drawn: glass, walls and cabinets never cover it
   board.visible = false;
   rig.add(board);                // it belongs to the reader's floor, so it comes along on a teleport
+  // ---- keeping pace: a small readout over the board's corner (Settings, Frame rate) of how fast the headset is
+  // drawing and the slowest frame of the last second. If the rate stays well under what the headset asked for, the
+  // edges of the view are drawn more coarsely, a step at a time, until it keeps up.
+  const perf = newPace();
+  const fpsCanvas = document.createElement('canvas');
+  fpsCanvas.width = 512; fpsCanvas.height = 64;
+  const fpsTex = new THREE.CanvasTexture(fpsCanvas);
+  fpsTex.colorSpace = THREE.SRGBColorSpace;
+  const fpsTag = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.03), new THREE.MeshBasicMaterial({ map: fpsTex, depthTest: false, depthWrite: false, toneMapped: false, transparent: true }));
+  fpsTag.renderOrder = 1000;
+  fpsTag.position.set(-0.62 / 2 + 0.12, 0.62 * BOARD_H / BOARD_W / 2 + 0.02, 0);
+  fpsTag.visible = false;
+  board.add(fpsTag);
+  function paintFps(target) {
+    const x = fpsCanvas.getContext('2d'), slow = perf.fps < 0.88 * target;
+    x.clearRect(0, 0, 512, 64);
+    x.fillStyle = slow ? '#8a5a00' : '#262b30';
+    x.fillRect(0, 0, 512, 64);
+    x.fillStyle = '#ffffff';
+    x.font = '600 30px Figtree, system-ui, sans-serif';
+    x.textBaseline = 'middle';
+    x.fillText(`${perf.fps} of ${target} fps · slowest ${perf.peak} ms${perf.soft ? ' · edges softened' : ''}`, 14, 34);
+    fpsTex.needsUpdate = true;
+  }
+  function tickPace(ms) {
+    const session = renderer.xr.getSession(), target = Math.round((session && session.frameRate) || 72);
+    if (!pace(perf, ms, target)) return;
+    if (perf.slow >= 3 && perf.soft < 1) { perf.soft += 0.5; perf.slow = 0; try { renderer.xr.setFoveation(perf.soft); } catch (e) { /* not on this browser */ } }
+    fpsTag.visible = kit && opt.fps;
+    if (fpsTag.visible) paintFps(target);
+  }
   let boardHits = [], boardDirty = true, boardNote = null, boardPlaced = false, wrist = false, stoodAt = null, settings = false;
-  // ---- the headset kit: comfort and convenience, on for the labs that ask for it (lab.xrKit) while it is tried out
-  const kit = !!lab.xrKit;
-  const opt = { move: 'teleport', turn: 'snap', blink: true, seated: false, height: 0, hand: 'right', sound: true, board: 'light', tips: true, sharp: 'high' };
+  // ---- the controls, learnt by doing: on the first visit the board opens on five things to try (board.js,
+  // teachList), each ticked as it is done. Settings, "The controls" brings it back.
+  let teach = null;
+  function teachDid(what) {
+    if (!teach || teach.did[what]) return;
+    teach.did[what] = true;
+    boardDirty = true;
+    sfx('done');
+  }
+  // ---- the headset kit: comfort and convenience. Every lab has it (it was tried on the Schlenk line first); a lab
+  // can still turn it off with xrKit: false.
+  const kit = lab.xrKit !== false;
+  const opt = { move: 'teleport', turn: 'snap', blink: true, seated: false, height: 0, hand: 'right', sound: true, board: 'light', tips: true, sharp: 'high', fps: false, pin: false, taught: false };
   try { Object.assign(opt, JSON.parse(localStorage.getItem('vd-xr') || '{}')); } catch (e) { /* no storage here */ }
   const saveOpt = () => { try { localStorage.setItem('vd-xr', JSON.stringify(opt)); } catch (e) { /* no storage here */ } };
   // How finely the headset draws. Its usual setting is below what its screens can show, which is what makes small
@@ -1068,6 +1251,85 @@ export function startLab(lab, opts = {}) {
       if (kind === 'jump') { tone('sine', 520, 180, 0.16, 0.14); tone('triangle', 240, 90, 0.18, 0.08); }
     } catch (e) { /* no sound on this browser */ }
   }
+  // ---- the sound of the room, made here and not recorded: the ventilation's low rush everywhere; a motor's hum
+  // from whatever is turning (a pump's fan, a stirrer, a rotating flask, an instrument at work), heard from where it
+  // stands; and the hiss of gas or cold vapour when something is poured or vented. Settings, Sounds turns it all off.
+  const amb = { on: false, room: null, hums: new Map(), noise: null, frame: 0 };
+  const ambV = new THREE.Vector3(), ambF = new THREE.Vector3();
+  function ambNoise() {
+    if (amb.noise) return amb.noise;
+    const b = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate), d = b.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) { last = 0.96 * last + 0.04 * (Math.random() * 2 - 1); d[i] = last * 6; }     // soft, low-weighted noise
+    amb.noise = b;
+    return b;
+  }
+  const ambAt = (o) => { const p = audio.createPanner(); p.panningModel = 'equalpower'; p.distanceModel = 'inverse'; p.refDistance = 0.6; p.rolloffFactor = 1.4; o.getWorldPosition(ambV); p.positionX.value = ambV.x; p.positionY.value = ambV.y; p.positionZ.value = ambV.z; p.connect(audio.destination); return p; };
+  function ambStart() {
+    if (!kit || !opt.sound || amb.on) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      const src = audio.createBufferSource(), lp = audio.createBiquadFilter(), g = audio.createGain();
+      src.buffer = ambNoise(); src.loop = true;
+      lp.type = 'lowpass'; lp.frequency.value = 260;
+      g.gain.value = 0.0001; g.gain.setTargetAtTime(0.05, audio.currentTime, 1.5);
+      src.connect(lp); lp.connect(g); g.connect(audio.destination);
+      src.start();
+      amb.room = { src, g };
+      amb.on = true;
+    } catch (e) { /* no sound on this browser */ }
+  }
+  function ambStop() {
+    if (!amb.on) return;
+    try {
+      amb.room.g.gain.setTargetAtTime(0.0001, audio.currentTime, 0.1); amb.room.src.stop(audio.currentTime + 0.5);
+      for (const h of amb.hums.values()) { h.g.gain.setTargetAtTime(0.0001, audio.currentTime, 0.1); for (const o of h.osc) o.stop(audio.currentTime + 0.5); }
+    } catch (e) { /* already stopped */ }
+    amb.hums.clear(); amb.room = null; amb.on = false;
+  }
+  // a hiss from a part for a few seconds: a pour of liquid nitrogen, a vent, a puff
+  function hiss(o, secs = 2, vol = 0.22) {
+    if (!amb.on || !o) return;
+    try {
+      const src = audio.createBufferSource(), bp = audio.createBiquadFilter(), g = audio.createGain(), t = audio.currentTime;
+      src.buffer = ambNoise(); src.loop = true;
+      bp.type = 'highpass'; bp.frequency.value = 1800;
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.15); g.gain.setValueAtTime(vol, t + Math.max(0.2, secs - 0.4)); g.gain.linearRampToValueAtTime(0.0001, t + secs + 0.3);
+      src.connect(bp); bp.connect(g); g.connect(ambAt(o));
+      src.start(t); src.stop(t + secs + 0.4);
+    } catch (e) { /* no sound on this browser */ }
+  }
+  function tickAmb() {
+    if (!amb.on) { if (kit && opt.sound && renderer.xr.isPresenting) ambStart(); return; }
+    if (!opt.sound) { ambStop(); return; }
+    if (++amb.frame % 12) return;
+    try {
+      const L = audio.listener, t = audio.currentTime;
+      camera.getWorldPosition(ambV); camera.getWorldDirection(ambF);
+      if (L.positionX) { L.positionX.value = ambV.x; L.positionY.value = ambV.y; L.positionZ.value = ambV.z; L.forwardX.value = ambF.x; L.forwardY.value = ambF.y; L.forwardZ.value = ambF.z; L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0; }
+      else { L.setPosition(ambV.x, ambV.y, ambV.z); L.setOrientation(ambF.x, ambF.y, ambF.z, 0, 1, 0); }
+      // what is turning now, and so humming
+      const turning = new Map();
+      for (const [id, m] of ambient) if (m.spin && showing(m.o)) turning.set(id, m.o);
+      for (const sp of spinning) if (sp.o) turning.set(sp.o.name, sp.o);
+      for (const [id, o] of turning) {
+        if (amb.hums.has(id) || amb.hums.size >= 4) continue;
+        const g = audio.createGain(), lp = audio.createBiquadFilter(), osc = [];
+        lp.type = 'lowpass'; lp.frequency.value = 520;
+        const base = 46 + (id.length * 7) % 18;                      // each motor has its own note
+        for (const [type, f, v] of [['sawtooth', base, 0.5], ['sine', base * 2.01, 0.6], ['triangle', base * 3.98, 0.2]]) {
+          const o2 = audio.createOscillator(), e = audio.createGain();
+          o2.type = type; o2.frequency.value = f; e.gain.value = v;
+          o2.connect(e); e.connect(lp); o2.start(); osc.push(o2);
+        }
+        g.gain.value = 0.0001; g.gain.setTargetAtTime(0.09, t, 0.4);
+        lp.connect(g); g.connect(ambAt(o));
+        amb.hums.set(id, { g, osc });
+      }
+      for (const [id, h] of amb.hums) if (!turning.has(id)) { h.g.gain.setTargetAtTime(0.0001, t, 0.25); for (const o2 of h.osc) o2.stop(t + 1.2); amb.hums.delete(id); }
+    } catch (e) { /* no sound on this browser */ }
+  }
   chart.onDraw = () => { screenTex.needsUpdate = true; boardDirty = true; };
 
   const headPos = () => camera.getWorldPosition(new THREE.Vector3());
@@ -1085,6 +1347,7 @@ export function startLab(lab, opts = {}) {
     wrist = false;
     boardTurned = false;
     boardDirty = true;
+    pin.set = false;
     boardWanted();
     boardGoal.set = false;
     boardInRoom();
@@ -1116,7 +1379,7 @@ export function startLab(lab, opts = {}) {
   const boardGoal = { pos: new THREE.Vector3(), scale: 1, set: false };     // where the board is gliding to
   let boardTurned = false;        // the reader has set its angle by hand: it is theirs until the board is brought or placed afresh
   function boardClear() {
-    if (wrist || board.parent !== rig || !boardWant.set || [...held.values()].some((h) => h.kind === 'board')) return 1;
+    if (wrist || board.parent !== rig || !boardWant.set || (pinned() && pin.set) || [...held.values()].some((h) => h.kind === 'board')) return 1;
     const head = headPos(), u = rig.scale.x, hM = BOARD_M * BOARD_H / BOARD_W;
     probe.position.copy(boardWant.pos);
     probe.scale.setScalar(boardWant.scale);
@@ -1155,8 +1418,19 @@ export function startLab(lab, opts = {}) {
     faceQ.premultiply(board.parent.getWorldQuaternion(invQ).invert());
     board.quaternion.slerp(faceQ, rate);
   }
+  // Pinned (Settings, Board stays): the board keeps its place in the room. Jump, turn or walk and it stays where it
+  // was put, neither following nor coming forward, until it is gripped and moved or brought with X or A.
+  const pin = { set: false, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scale: 1 };
+  const pinned = () => kit && opt.pin && !wrist && board.parent === rig;
   function tickBoard(dt) {
     if (wrist || board.parent !== rig) return;
+    if (pinned() && pin.set && ![...held.values()].some((h) => h.kind === 'board')) {
+      rig.updateMatrixWorld(true);
+      board.position.copy(rig.worldToLocal(fadeV.copy(pin.pos)));
+      board.quaternion.copy(rig.getWorldQuaternion(invQ).invert().multiply(pin.quat));
+      board.scale.setScalar(pin.scale / rig.scale.x);
+      return;
+    }
     const dragged = [...held.values()].some((h) => h.kind === 'board');
     if (!dragged && boardGoal.set) {
       const a = 1 - Math.exp(-dt * 7);
@@ -1164,6 +1438,11 @@ export function startLab(lab, opts = {}) {
       board.scale.setScalar(board.scale.x + (boardGoal.scale - board.scale.x) * a);
     }
     if (!dragged && !boardTurned) boardFace(1 - Math.exp(-dt * 6));       // until its angle has been set by hand, it faces the reader
+    // once it has come to rest where it was put, a pinned board is fixed there
+    if (pinned() && !pin.set && !dragged && boardGoal.set && board.position.distanceTo(boardGoal.pos) < 0.004) {
+      board.updateMatrixWorld(true);
+      board.getWorldPosition(pin.pos); board.getWorldQuaternion(pin.quat); pin.scale = board.scale.x * rig.scale.x; pin.set = true; boardDirty = true;
+    }
   }
   function boardToWrist() {
     const off = kit && opt.hand === 'left' ? 'right' : 'left';
@@ -1189,7 +1468,7 @@ export function startLab(lab, opts = {}) {
     rig.position.set(at.x, floorY(), at.z);
     rig.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0);
     rig.updateMatrixWorld(true);
-    if (!boardPlaced && !wrist) {
+    if (!boardPlaced && !wrist && !(pinned() && pin.set)) {
       // until the reader has put it somewhere themselves: to the left of the place, at reading height
       const left = new THREE.Vector3(fwd.z, 0, -fwd.x);
       const p = at.clone().addScaledVector(fwd, kit ? 1.0 : 0.62).addScaledVector(left, (kit ? 0.55 : 0.5) * boardSide()).setY(1.25 + floorY());
@@ -1213,12 +1492,23 @@ export function startLab(lab, opts = {}) {
     btnGlow.position.set(((r.x + r.w / 2) / BOARD_W - 0.5) * BOARD_M, (0.5 - (r.y + r.h / 2) / BOARD_H) * hM, 0.0005);
     btnGlow.scale.set(r.w / BOARD_W * BOARD_M, r.h / BOARD_H * hM, 1);
   }
-  // The same board, drawn on the whiteboard on the lab's wall: the step in hand is always up there, on a screen as
-  // well as in a headset, and its buttons can be pressed there with a pointer.
-  let wallBoard = null;
+  // The whiteboard on its stand has a board of its own, on a screen as well as in a headset: the step in hand with
+  // its buttons (pressed there with a pointer or a click), or the whole method, listed and paged through.
+  let wallBoard = null, wallCanvas = null, wallTex = null, wallHits = [], wallMethod = false, wallPage = null;
+  function drawWall() {
+    const list = wf.steps.map((st, i) => ({ n: i + 1, title: st.title, place: st.place || '', done: i < wf.i, now: i === wf.i, hidden: wf.practice && i > wf.i }));
+    const method = wallMethod ? methodPage(wf.route ? list : [], wf.i, wallPage) : null;
+    wallHits = drawBoard(wallCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { plain: true, light: true, px: 1, tabs: true, method });
+    wallTex.needsUpdate = true;
+  }
   if (nodes.get('roomBoard')) {
     const ww = BOARD_COPY.w, wh = ww * BOARD_H / BOARD_W;
-    wallBoard = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), new THREE.MeshBasicMaterial({ map: boardTex, toneMapped: false }));
+    wallCanvas = document.createElement('canvas');
+    wallCanvas.width = BOARD_W; wallCanvas.height = BOARD_H;
+    wallTex = new THREE.CanvasTexture(wallCanvas);
+    wallTex.colorSpace = THREE.SRGBColorSpace;
+    wallTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    wallBoard = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), new THREE.MeshBasicMaterial({ map: wallTex, toneMapped: false }));
     wallBoard.position.fromArray(BOARD_COPY.at);
     nodes.get('roomBoard').add(wallBoard);
     // and a place to stand in front of it: a view like any other, a station in a headset, a button on the page
@@ -1311,6 +1601,7 @@ export function startLab(lab, opts = {}) {
   // The lab itself never moves; the reader's floor does (arRig).
   const roomNodes = [];
   for (const p of lab.parts) { if (p.id === 'bench') break; if (!p.in && nodes.get(p.id)) roomNodes.push([p.id, nodes.get(p.id)]); }
+  for (const w of welds) if (w.cls) roomNodes.push([w.cls + '~welded', w.mesh]);
   const ar = { on: false, want: false, placed: false, mini: false, moving: false, A: [0, 0, 0], P: [0, 0, -1], phi: 0, k: 1, frames: 0 };
   const stepSpot = () => { const v = lab.views[wf.step.view] || Object.values(lab.views)[0]; return [v.look[0], 0, v.look[2]]; };
   function arApply() {
@@ -1375,6 +1666,7 @@ export function startLab(lab, opts = {}) {
           const [dx, dz] = stride(h.toArray(), [f.x, 0, f.z], sx, sy, dt, WALK);
           rig.position.x += dx; rig.position.z += dz;
           stoodAt = '(walked)';
+          teachDid('jump');
           gliding = Math.max(gliding, Math.min(1, push));
         }
         continue;
@@ -1384,14 +1676,14 @@ export function startLab(lab, opts = {}) {
         if (push > (kit ? 0.3 : 0) && (kit || sy <= -0.3)) { aiming = true; aimTeleport(c); continue; }
         c.userData.aim = false;
         const land = c.userData.land, turn = c.userData.turn || 0;
-        if (land) { sfx('jump'); buzz(c); blink(() => teleport(land, turn)); }
+        if (land) { sfx('jump'); buzz(c); blink(() => teleport(land, turn)); teachDid('jump'); }
         continue;
       }
       if (kit && opt.turn === 'smooth') {
-        if (Math.abs(sx) > 0.2) { rig.updateMatrixWorld(true); snapTurn(-sx * 1.6 * dt); gliding = Math.max(gliding, Math.abs(sx) * 0.8); }
+        if (Math.abs(sx) > 0.2) { rig.updateMatrixWorld(true); snapTurn(-sx * 1.6 * dt); teachDid('turn'); gliding = Math.max(gliding, Math.abs(sx) * 0.8); }
         continue;
       }
-      if (Math.abs(sx) > 0.7 && !c.userData.turned) { c.userData.turned = true; const t = sx > 0 ? -30 * DEG : 30 * DEG; blink(() => snapTurn(t), 0.05); }
+      if (Math.abs(sx) > 0.7 && !c.userData.turned) { c.userData.turned = true; const t = sx > 0 ? -30 * DEG : 30 * DEG; blink(() => snapTurn(t), 0.05); teachDid('turn'); }
       if (Math.abs(sx) < 0.3) c.userData.turned = false;
     }
     if (!aiming) { arcLine.visible = false; landRing.visible = false; landArrow.visible = false; }
@@ -1415,6 +1707,32 @@ export function startLab(lab, opts = {}) {
       const x = u * BOARD_W, y = v * BOARD_H;
       const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
       if (b) { buzz(c, 30); sfx('click'); press(b.id); }
+    }
+  }
+
+  // With the controllers put down, the headset tracks bare hands: each is drawn as a jointed hand in a blue lab
+  // glove (the open generic hand model, MIT, vendored under vendor/xr-profiles/generic-hand), so a pinch is seen
+  // to be made by fingers and not by a line in the air.
+  const handModels = [];
+  if (kit) {
+    const glove = new THREE.MeshStandardMaterial({ color: '#3f74b8', roughness: 0.62 });
+    import('three/addons/webxr/XRHandModelFactory.js').then(({ XRHandModelFactory }) => {
+      const f = new XRHandModelFactory();
+      f.setPath(new URL('../vendor/xr-profiles/generic-hand/', import.meta.url).href);
+      for (let i = 0; i < 2; i++) {
+        const hand = renderer.xr.getHand(i);
+        const model = f.createHandModel(hand, 'mesh');
+        model.userData.glove = glove;
+        hand.add(model);
+        rig.add(hand);
+        handModels.push(model);
+      }
+    }).catch(() => { /* no hand models on this browser: the pinch still works */ });
+  }
+  function tickHands() {
+    for (const m of handModels) {
+      if (m.userData.gloved || !m.children.length) continue;
+      m.traverse((o) => { if (o.isMesh) { o.material = m.userData.glove; o.frustumCulled = false; m.userData.gloved = true; } });
     }
   }
 
@@ -1546,6 +1864,7 @@ export function startLab(lab, opts = {}) {
     if (!handy.has(node)) { sizeBox.setFromObject(node); sizeBox.getSize(sizeV); handy.set(node, !sizeBox.isEmpty() && Math.max(sizeV.x, sizeV.y, sizeV.z) < 0.5); }
     return handy.get(node);
   };
+  for (const n of nodes.values()) if (n.isGroup && n.userData.pick && isHandy(n)) unweld(n);     // anything that can be picked up is its own piece
   function hold(c, h) {
     held.set(c, { roll: rollOf(c), last: c.getWorldPosition(new THREE.Vector3()), travel: 0, fired: false, ...h });
     buzz(c);
@@ -1568,12 +1887,14 @@ export function startLab(lab, opts = {}) {
       if (c.userData.isHand) tapped(pick);                            // a pinch on a part that is only pressed
       return;
     }
+    unweld(node);
     c.updateMatrixWorld(true);
     node.updateMatrixWorld(true);
     hold(c, { kind: 'part', pick, x: x && x.gesture ? x : null, node,
       home: { pos: node.position.clone(), quat: node.quaternion.clone() },
       start: node.getWorldPosition(new THREE.Vector3()),
       offset: new THREE.Matrix4().copy(handOf(c).matrixWorld).invert().multiply(node.matrixWorld) });
+    teachDid('grab');
     // something out of reach comes to the hand
     const h = held.get(c);
     if (kit && h && h.kind === 'part' && h.start.distanceTo(c.getWorldPosition(new THREE.Vector3())) > 0.3) {
@@ -1592,6 +1913,7 @@ export function startLab(lab, opts = {}) {
     const ref = c.getWorldQuaternion(new THREE.Quaternion());
     hold(c, { kind: 'board', arm: c.worldToLocal(board.getWorldPosition(new THREE.Vector3())), ref, rel: ref.clone().invert().multiply(board.getWorldQuaternion(new THREE.Quaternion())) });
     boardDirty = true;
+    teachDid('move');
   }
   function fire(c, h) {
     if (!h.x || !openAction(h.pick)) return;
@@ -1605,7 +1927,7 @@ export function startLab(lab, opts = {}) {
     if (!h) return;
     held.delete(c);
     if (h.kind === 'lab') return;
-    if (h.kind === 'board') { boardPlaced = true; boardTurned = true; boardDirty = true; boardWanted(); boardGoal.pos.copy(board.position); boardGoal.scale = board.scale.x; boardInRoom(); return; }
+    if (h.kind === 'board') { boardPlaced = true; boardTurned = true; boardDirty = true; pin.set = false; boardWanted(); boardGoal.pos.copy(board.position); boardGoal.scale = board.scale.x; boardInRoom(); return; }
     if (h.kind !== 'part') return;
     if (!h.fired) sfx('drop');
     const g = h.x && h.x.gesture;
@@ -1648,6 +1970,8 @@ export function startLab(lab, opts = {}) {
         // settled are ignored (tremor), larger ones are followed. Position and angle both hang off that.
         c.getWorldQuaternion(bq);
         h.ref.slerp(bq, followPast(h.ref.angleTo(bq), 3.5 * DEG));
+        // that hand's stick sends it further off or brings it nearer
+        if (kit && c.userData.pad && c.userData.pad.axes && h.arm.lengthSq() > 1e-6) h.arm.setLength(reach(h.arm.length(), c.userData.pad.axes[3] || 0, dt));
         const want = c.getWorldPosition(new THREE.Vector3()).add(h.arm.clone().multiplyScalar(rig.scale.x).applyQuaternion(h.ref));
         board.position.lerp(rig.worldToLocal(want), 1 - Math.exp(-dt * 10));
         // its angle is the hand's, with a soft snap to upright when held close to upright
@@ -1762,13 +2086,16 @@ export function startLab(lab, opts = {}) {
     }
     if (!h) return null;
     const x = h.uv.x * BOARD_W, y = (1 - h.uv.y) * BOARD_H;
-    const b = boardHits.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+    const b = (wall ? wallHits : boardHits).find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
     return { id: b ? b.id : null, rect: b || null, point: h.point, bar: y <= BOARD_BAR && !wall, wall };
   }
   renderer.xr.addEventListener('sessionstart', () => {
     // a headset draws everything twice at a high frame rate: the lacquer layer is dropped there, glass keeps its shine
     for (const [k, m] of matCache) if (m.isMeshPhysicalMaterial && !(MATS[k.split('|')[0]] || {}).glassy) { m.userData.coat = m.clearcoat; m.clearcoat = 0; }
-    renderer.shadowMap.autoUpdate = false;    // shadows stay, but their map is redrawn a few times a second, not every frame
+    renderer.shadowMap.autoUpdate = false;    // shadows stay, but their map is redrawn only while something moves
+    renderer.shadowMap.needsUpdate = true; stirredSoon();
+    Object.assign(perf, newPace()); fpsTag.visible = false;
+    try { renderer.xr.setFoveation(0); } catch (e) { /* not on this browser */ }
     controls.enabled = false;
     camera.near = 0.06;                       // nothing is held closer than this, and distant faces sort far more cleanly
     board.visible = true;
@@ -1783,6 +2110,7 @@ export function startLab(lab, opts = {}) {
       boardDirty = true;
       return;
     }
+    teach = kit && !opt.taught ? { did: {} } : null;
     camera.layers.enable(ENV_LAYER);          // in a headset you stand in the room: it has its ceiling and all four walls
     stoodAt = null;
     boardPlaced = false;
@@ -1808,7 +2136,7 @@ export function startLab(lab, opts = {}) {
     rig.position.set(0, 0, 0);
     rig.rotation.set(0, 0, 0);
     rig.scale.setScalar(1);
-    shade.visible = false; tunnel.visible = false; landArrow.visible = false; settings = false; clearHover();
+    shade.visible = false; tunnel.visible = false; landArrow.visible = false; settings = false; teach = null; ambStop(); clearHover();
     boardDirty = true;                        // the whiteboard's copy goes back to its paper look
     flyTo(wf.step.view || Object.keys(lab.views)[0], true);
     resize();
@@ -1822,7 +2150,7 @@ export function startLab(lab, opts = {}) {
       b.id = 'vrButton';
       viewEl.appendChild(b);
     }).catch(() => {});
-    // the same lab in your own room, where the headset can show the room (kit labs, while it is tried out)
+    // the same lab in your own room, where the headset can show the room
     if (kit) navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
       if (!ok) return;
       const b = document.createElement('button');
@@ -1853,16 +2181,21 @@ export function startLab(lab, opts = {}) {
   resize();
 
   const clock = new THREE.Clock();
-  let xrFrame = 0;
+  let xrFrame = 0, stirred = 24, boardDrawn = -1;
+  stirredSoon = () => { stirred = 24; };
   renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.1);
+    const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.1);
     tick(dt);
     tickAmbient(dt);
     tickRopes(dt);
     if (held.size) tickHeld(dt);
     for (const s of spinning) s.o.rotation[s.prop[1]] += s.rate * dt;
-    if (boardDirty && (renderer.xr.isPresenting || wallBoard)) {
-      boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, plain: !renderer.xr.isPresenting, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
+    // the board is a big picture to send to the headset: while a chart is being drawn live it is redrawn at most
+    // about twelve times a second, not every frame
+    if (boardDirty && (renderer.xr.isPresenting || wallBoard) && (!renderer.xr.isPresenting || clock.elapsedTime - boardDrawn > 0.08)) {
+      boardDrawn = clock.elapsedTime;
+      if (wallBoard) drawWall();
+      if (renderer.xr.isPresenting) boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: [...held.values()].some((h) => h.kind === 'board'), kit, settings, opt, teach, pinned: pinned() && pin.set, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null });
       boardTex.needsUpdate = true;
       boardDirty = false;
     }
@@ -1870,9 +2203,15 @@ export function startLab(lab, opts = {}) {
     else {
       if (ar.on && !ar.placed && ++ar.frames > 4) arPlace(false);
       tickSteady(dt);
+      tickAmb();
+      tickHands();
       tickSticks(dt);
       for (const c of rays) if (c.userData.model) { const m = c.userData.model; if (m.real && m.real.children.length && !m.anchored) anchorTips(c); m.trig.rotation.x = c.userData.trigger ? 0.35 : 0; c.userData.model.squeeze.position.x = (c.userData.grip ? 0.016 : 0.02) * (c.userData.model.squeeze.userData.side || 1); }
-      if (++xrFrame % 18 === 0) renderer.shadowMap.needsUpdate = true;
+      tickPace(rawDt * 1000);
+      // shadows are redrawn only while something is moving (and once more when it stops), not on a timer
+      if (tweens.length || held.size || ambient.size || spinning.length || ropeParts.some((r) => r.awake > 0)) stirred = 24;
+      if (stirred > 0 && (++xrFrame % 12 === 0 || stirred === 1)) renderer.shadowMap.needsUpdate = true;
+      if (stirred > 0) stirred--; else xrFrame++;
       if (xrFrame % 30 === 11) boardClear();          // you walked, or something moved: keep the board in front of things
       tickBoard(dt);
       // each pointer stops where it meets the board, with a dot there: you can see what you are pointing at
@@ -1904,6 +2243,7 @@ export function startLab(lab, opts = {}) {
     if (++fadeFrame % 4 === 0) tickFade();
     scene.updateMatrixWorld();
     updateMarks(clock.elapsedTime);
+    flushWelds();
     renderer.render(scene, camera);
   });
 
@@ -1985,7 +2325,8 @@ export function startLab(lab, opts = {}) {
   captureEnv();
   // xr: the headset's own functions, so that a check can drive them without a headset
   const xr = { rays, board, held, rig, opt, kit, tickSteady, realModels, anchorTips, tickFade, faded, keepSolid, workable, tickBoard, boardGoal, wallBoard: () => wallBoard, boardClear, boardWant, lightButton, btnGlow, tickTips, ar, arPlace, arApply, arDragStart, roomNodes, blink, tickPoke, boardInRoom, pickAlong, standAt, boardHere, boardToWrist, aimTeleport, teleport, snapTurn, tickSticks, grabAlong, turnAlong, dragBoard, release, tickHeld, boardHit, controllerRay,
-    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, plain: !renderer.xr.isPresenting, light: (kit && opt.board === 'light') || !renderer.xr.isPresenting, stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
-  window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr };
+    drawWall: () => { drawWall(); return { canvas: wallCanvas, hits: wallHits }; }, pin, handModels, teach: () => teach, teachDid,
+    drawBoard: () => { boardHits = drawBoard(boardCanvas.getContext('2d'), wf.view(), showsChart() ? chart.canvas : null, boardNote, { wrist, dragging: false, kit, settings, opt, teach, light: kit && opt.board === 'light', stations: ar.on ? [] : stations, ar: ar.on ? ar : null }); boardTex.needsUpdate = true; return { canvas: boardCanvas, hits: boardHits }; } };
+  window.__lab = { lab, wf, press, tapped, nodes, camera, controls, chart, renderer, problems, flyTo, xr, welds, scene };
   return window.__lab;
 }

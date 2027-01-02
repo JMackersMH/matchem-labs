@@ -151,3 +151,33 @@ export function fingerOn(name, pad) {
 // A short look does not count: the time looked at builds while the wearer keeps looking and drains (three times as
 // fast) when they look away, so a glance past the controller shows nothing and a brief wobble off it is forgiven.
 export const dwell = (t, looking, dt, most = 1.2) => (looking ? Math.min(most, t + dt) : Math.max(0, t - 3 * dt));
+
+// ---- keeping pace
+// A running count of how fast the headset is drawing. Feed it each frame's time in milliseconds; once a second it
+// gives a new reading (and returns true): frames a second, the slowest frame of that second, and for how many
+// seconds in a row the rate has been well under what the headset asked for.
+export function pace(p, ms, target = 72) {
+  p.n++; p.sum += ms; p.worst = Math.max(p.worst, ms);
+  if (p.sum < 1000) return false;
+  p.fps = Math.round(p.n * 1000 / p.sum);
+  p.peak = Math.round(p.worst);
+  p.slow = p.fps < 0.88 * target ? p.slow + 1 : 0;
+  p.n = 0; p.sum = 0; p.worst = 0;
+  return true;
+}
+export const newPace = () => ({ n: 0, sum: 0, worst: 0, fps: 0, peak: 0, slow: 0, soft: 0 });
+
+// ---- the board, held
+// While the board is gripped, the stick of that hand sends it away (forward) or brings it nearer (back): its
+// distance along the hand, in metres, after dt seconds. A small dead zone; never nearer than a forearm or further
+// than three metres.
+export function reach(len, stickY, dt, near = 0.3, far = 3) {
+  if (Math.abs(stickY) < 0.2) return len;
+  return Math.min(far, Math.max(near, len * Math.exp(-stickY * 1.5 * dt)));
+}
+// ---- the whole method, as the whiteboard lists it: which page of rows holds step i, and the rows of a page
+export function methodPage(steps, now, page, per = 12) {
+  const pages = Math.max(1, Math.ceil(steps.length / per));
+  const at = page == null ? Math.floor(Math.max(0, now) / per) : Math.min(pages - 1, Math.max(0, page));
+  return { page: at, pages, rows: steps.slice(at * per, at * per + per) };
+}
